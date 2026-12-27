@@ -21,6 +21,7 @@ from views.pages.registry_user import render_registry_user
 from views.components.sidebar_root import render_sidebar
 
 from views.pages.bintobin import BintobinView
+from views.pages.transaction_view import TransactionView
 
 
 
@@ -46,6 +47,8 @@ def main():
             DashboardView().render()
         elif page == "Bintobin":
             BintobinView().render()
+        elif page == "Transaction":
+            TransactionView().render()
         elif page == "Profile":
             render_profile()
         elif page == "Registry User":

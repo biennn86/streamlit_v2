@@ -37,6 +37,12 @@ class AppConfig:
         DF_BTB = "df_btb"
         STRATEGY_BTB = "strategy_btb"
         ITEM_NOT_BTB = "item_not_btb"
+        # Transaction
+        TRANSACTION_PRIME = "transaction_prime"
+        FILE_UPLOADER_TRANS_PRIME = "file_uploader_trans_prime"
+        UPLOAD_ID_TRANS_PRIME = "upload_id_trans_prime"
+        CURRENT_FILE_TRANS_PRIME = "curren_file_trans_prime"
+
 
     # Default values
     DEFAULT_STATE = {
@@ -68,6 +74,11 @@ class AppConfig:
         StateKeys.DF_BTB: None,
         StateKeys.STRATEGY_BTB: "standard",
         StateKeys.ITEM_NOT_BTB: [],
+        # transaction
+        StateKeys.TRANSACTION_PRIME: None,
+        StateKeys.FILE_UPLOADER_TRANS_PRIME: False,
+        StateKeys.UPLOAD_ID_TRANS_PRIME: 0,
+        StateKeys.CURRENT_FILE_TRANS_PRIME: [],
     }
 
     # App settings
