@@ -43,6 +43,7 @@ class BintobinView(BaseStreamlitView):
         button_btb = sidebar_button_btb()
        
         if button_btb:
+            # Khi run_bintobin ở đây kết quả đã được đưa vào state trong Controller khi Model trả về class result kèm theo meesages
             current_strategy = self.bintobin_controller.state.get(AppConfig.StateKeys.STRATEGY_BTB, "standard")
             df_inv_btb = self.bintobin_controller.state.get(AppConfig.StateKeys.INV_BTB, pd.DataFrame())
             dict_demand = self.bintobin_controller.state.get(AppConfig.StateKeys.DEMAND_DATA, {})
