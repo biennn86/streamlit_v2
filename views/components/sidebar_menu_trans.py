@@ -6,6 +6,8 @@ def handle_new_import_trans_prime():
     #Thay đổi trạng thái file upload từ mặc định False thành True khi có upload file mới
     AppManager().state.set(AppConfig.StateKeys.FILE_UPLOADER_TRANS_PRIME, True)
     # print(f"Status file_uploader sau khi onchange: {AppManager().state.get(AppConfig.StateKeys.FILE_UPLOADER, 'Bien')}")
+    # Thay đổi trạng thái show_transaction_report để khi chọn file import transaction mới thì code không tự chạy khi chưa click button Run Transaction
+    AppManager().state.set("show_transaction_report", False)
 
     #Xử lý khi import file mới
     current_key = f"file_uploader_trans_{AppManager().state.get(AppConfig.StateKeys.UPLOAD_ID_TRANS_PRIME)}"

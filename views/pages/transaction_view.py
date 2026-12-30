@@ -37,8 +37,43 @@ class TransactionView(BaseStreamlitView):
             self.render_tab_transaction()
 
         with tab_transation_detail:
-            pass
+            self.render_tab_transaction_detail()
 
+    def render_tab_transaction_detail(self):
+        # 1. Ô tìm kiếm nhanh ngay trên đầu tab Detail
+        col_search, col_limit = st.columns([3, 1])
+        with col_search:
+            search_kw = st.text_input(
+                "Tra cứu nhanh (nhập mã LPN, Item, Source Location hoặc Destination Location):",
+                placeholder="Ví dụ: 0010009772... hoặc F04041F"
+            )
+        with col_limit:
+            max_rows = st.selectbox("Số dòng hiển thị tối đa:", options=[1000, 5000, 10000], index=0)
+
+        # Lấy lại bộ lọc ngày và nhân viên đang chọn (nếu có)
+        date_range = self.transaction_controller.state.get("selected_date_range", None)
+        selected_users = self.transaction_controller.state.get("selected_users", [])
+
+        # 2. Gọi Controller lấy dữ liệu đã lọc
+        is_valid, df_detail, msg = self.transaction_controller.get_transaction_detail(
+            date_range=date_range,
+            selected_users=selected_users,
+            search_keyword=search_kw
+        )
+
+        if not is_valid:
+            st.info(msg)
+            return
+
+        # 3. Hiển thị thông báo số lượng dòng và render bảng
+        st.caption(f"{msg} (Đang hiển thị {min(len(df_detail), max_rows):,} dòng đầu tiên)")
+        st.dataframe(
+            df_detail.head(max_rows),
+            hide_index=True,
+            height=600,
+            use_container_width=True
+        )
+    
     def render_tab_transaction(self):
         button_trans = sidebar_button_transaction()
         self.import_trans_prime_csv_controler()
@@ -50,7 +85,7 @@ class TransactionView(BaseStreamlitView):
 
         if self.transaction_controller.state.get("show_transaction_report", False):
             dates, user_options = self.transaction_controller.get_filter_options()
-            
+
             if not dates:
                 self.show_error(message="Chưa có dữ liệu giao dịch. Vui lòng tải lên file CSV trước.")
                 return
@@ -73,7 +108,12 @@ class TransactionView(BaseStreamlitView):
                         placeholder="Tất cả nhân viên"
                     )
 
+                # LƯU VÀO STATE ĐỂ ĐỒNG BỘ SANG TAB TRANSACTION DETAIL
+                self.transaction_controller.state["selected_date_range"] = date_range
+                self.transaction_controller.state["selected_users"] = selected_users
+
             # Gọi Controller tính lại KPI dựa trên bộ lọc (chạy dưới 0.05 giây)
+            summary = self.transaction_controller.get_kpi_summary(date_range, selected_users)
             is_valid_user, df_kpi_user, msg_user = self.transaction_controller.get_kpi_by_user(date_range, selected_users)
             is_valid_date, df_kpi_user_date, msg_date = self.transaction_controller.get_kpi_by_user_date(date_range, selected_users)
 
@@ -81,7 +121,36 @@ class TransactionView(BaseStreamlitView):
                 self.show_error(message=msg_user)
                 return
 
-            # --- KHU VỰC HIỂN THỊ BẢNG ---
+            # --- KHU VỰC THẺ CHỈ SỐ TỔNG QUAN (KPI CARDS) ---
+            with st.container(border=StatusBorder.BORDER.value):
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric(label="Tổng số lượt Pallet", value=f"{summary['total_pallets']:,}", border=True)
+                m2.metric(label="Tổng sản lượng (Quantity)", value=f"{summary['total_quantity']:,.0f}", border=True)
+                m3.metric(label="Thời gian xử lý TB / Pallet", value=f"{summary['avg_duration_sec']} giây", border=True)
+                m4.metric(label="Nhân sự tham gia", value=f"{summary['active_users']} người", border=True)
+
+            # --- CSS TẠO MÀU & KHUNG VIỀN CHO THẺ METRIC ---
+            st.markdown("""
+            <style>
+            div[data-testid="stMetric"] {
+                background-color: rgba(37, 99, 235, 0.1);
+                border: 1px solid #cbd5e1;
+                border-left: 5px solid #2563eb;
+                padding: 15px 18px;
+                border-radius: 8px;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+            }
+            div[data-testid="stMetricLabel"] {
+                font-weight: 600;
+                color: #475569;
+            }
+            div[data-testid="stMetricValue"] {
+                color: inherit;
+                font-size: 1.7rem;
+            }
+            </style>
+            """, unsafe_allow_html=True)
+             # --- KHU VỰC HIỂN THỊ 2 BẢNG CHI TIẾT ---
             cont_transaction = st.container(border=StatusBorder.BORDER.value)
             with cont_transaction:
                 cont_kpi_user = st.container(border=StatusBorder.BORDER.value)
