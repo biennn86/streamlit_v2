@@ -25,7 +25,7 @@ class TransactionResult:
 
 class TransactionModel:
     STAFF_PARQUET_PATH_ON_DISK: ClassVar[str] = "D:/P&G/dashboard/my_database/warehouse_staff.parquet"  # Đường dẫn lưu danh mục nhân sự kho
-    STAFF_PARQUET_PATH_ON_SOURCE: ClassVar[str] = "database/pg.db"
+    STAFF_PARQUET_PATH_ON_SOURCE: ClassVar[str] = "database/warehouse_staff.parquet"
     STAFF_PARQUET_PATH: ClassVar[str] = ""
     SHIFTS_CONFIG = [
         ("Ca 1 (6h-14h)",      6.0, 14.0),
