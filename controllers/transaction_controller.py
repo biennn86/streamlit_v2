@@ -22,6 +22,81 @@ class TransactionController(BaseStateController):
             AppConfig.StateKeys.INV_BTB: None,
             AppConfig.StateKeys.DEMAND_DATA: {},
         }
+
+    # def get_warehouse_staff_data(self) -> tuple[pd.DataFrame, pd.DataFrame]:
+    #     """Trả về (Danh mục nhân sự kho đã lưu, Danh sách user mới trong file CSV chưa có trong danh mục)."""
+    #     df_saved = self.transaction_model.load_warehouse_staff()
+    #     df_imported = getattr(self.transaction_model, "last_imported_users", pd.DataFrame(columns=["user_id", "user_name"]))
+
+    #     if df_imported.empty:
+    #         return df_saved, pd.DataFrame(columns=["user_id", "user_name"])
+
+    #     saved_ids = set(df_saved["user_id"]) if not df_saved.empty else set()
+    #     df_unmapped = df_imported[~df_imported["user_id"].isin(saved_ids)].copy()
+    #     return df_saved, df_unmapped
+    
+    def get_warehouse_staff_data(self) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Trả về (Danh mục nhân sự kho đã lưu, Danh sách user mới trong file CSV chưa có trong danh mục)."""
+        df_saved = self.transaction_model.load_warehouse_staff()
+        df_imported = self.state.get("imported_users", pd.DataFrame(columns=["user_id", "user_name"]))
+
+        if df_imported is None or df_imported.empty:
+            return df_saved, pd.DataFrame(columns=["user_id", "user_name"])
+
+        # Chuẩn hóa chữ hoa & xóa khoảng trắng ở user_id trước khi đối chiếu
+        df_imported = df_imported.copy()
+        df_imported["user_id"] = df_imported["user_id"].astype(str).str.strip().str.upper()
+
+        saved_ids = set(df_saved["user_id"].str.strip().str.upper()) if not df_saved.empty else set()
+        df_unmapped = df_imported[~df_imported["user_id"].isin(saved_ids)].drop_duplicates(subset=["user_id"]).reset_index(drop=True)
+        return df_saved, df_unmapped
+
+    # def update_warehouse_staff(self, df_edited: pd.DataFrame) -> tuple[bool, str]:
+    #     """Lưu danh mục nhân sự mới và tự động lọc lại dữ liệu đang mở (nếu có)."""
+    #     is_ok, msg = self.transaction_model.save_warehouse_staff(df_edited)
+    #     if is_ok:
+    #         # Nếu đang có dữ liệu giao dịch mở sẵn trong state -> lọc lại theo danh sách nhân sự mới
+    #         df_current = self.state.get("df_direct_moves")
+    #         if df_current is not None and not df_current.empty and not df_edited.empty:
+    #             valid_ids = set(df_edited["user_id"].str.strip().str.upper())
+    #             df_re_filtered = df_current[df_current["user_id"].isin(valid_ids)].copy()
+    #             if not df_re_filtered.empty:
+    #                 staff_map = df_edited.drop_duplicates("user_id").set_index("user_id")
+    #                 df_re_filtered["user_name"] = df_re_filtered["user_id"].map(staff_map["user_name"]).fillna(df_re_filtered["user_name"])
+    #                 df_re_filtered["work_position"] = df_re_filtered["user_id"].map(staff_map["work_position"]).fillna("Nhân viên Kho")
+    #                 self.state["df_direct_moves"] = df_re_filtered
+    #                 self.state["full_wms_reports"] = self.transaction_model.build_full_wms_reports(df_re_filtered)
+    #     return is_ok, msg
+
+    def update_warehouse_staff(self, df_edited: pd.DataFrame) -> tuple[bool, str]:
+        """Lưu danh mục nhân sự mới (hỗ trợ thêm, sửa, xóa) và cập nhật lại báo cáo đang mở."""
+        # Nếu bảng có cột checkbox 'xoa' -> lọc bỏ những dòng được đánh dấu xóa
+        if "xoa" in df_edited.columns:
+            df_edited = df_edited[df_edited["xoa"] != True].drop(columns=["xoa"])
+
+        is_ok, msg = self.transaction_model.save_warehouse_staff(df_edited)
+        if is_ok:
+            # Đọc lại danh sách chuẩn từ file Parquet vừa lưu
+            df_latest_staff = self.transaction_model.load_warehouse_staff()
+            df_current = self.state.get("df_direct_moves")
+
+            if df_current is not None and not df_current.empty:
+                if not df_latest_staff.empty:
+                    valid_ids = set(df_latest_staff["user_id"])
+                    df_re_filtered = df_current[df_current["user_id"].isin(valid_ids)].copy()
+                    
+                    staff_map = df_latest_staff.set_index("user_id")
+                    df_re_filtered["user_name"] = df_re_filtered["user_id"].map(staff_map["user_name"]).fillna(df_re_filtered["user_name"])
+                    df_re_filtered["work_position"] = df_re_filtered["user_id"].map(staff_map["work_position"]).fillna("Nhân viên Kho")
+                    
+                    self.state["df_direct_moves"] = df_re_filtered
+                    self.state["full_wms_reports"] = self.transaction_model.build_full_wms_reports(df_re_filtered)
+                else:
+                    # Nếu xóa sạch danh sách nhân sự -> reset bộ lọc
+                    self.state["selected_users"] = []
+
+            self.state["excel_ready_bytes"] = None
+        return is_ok, msg
     
     def import_transactions(self, uploadfiles)-> Tuple[bool, str]:
         """Đọc, làm sạch dữ liệu CSV và lưu kết quả chuẩn hóa vào state."""
@@ -32,10 +107,16 @@ class TransactionController(BaseStateController):
             self.state.set(AppConfig.StateKeys.FILE_UPLOADER_TRANS_PRIME, False)
             # Lưu cả dữ liệu chi tiết đã clean và bảng pallet_moves vào state
             self.state[AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME] = result.data
-            self.state[AppConfig.StateKeys.DF_PALLET_MOVES_TRANS_PRIME] = self.transaction_model.pallet_moves
+
+            # LƯU DANH SÁCH USER VỪA ĐỌC VÀO STATE ĐỂ KHÔNG BỊ MẤT KHI STREAMLIT RERUN
+            imported_users = getattr(self.transaction_model, "last_imported_users", pd.DataFrame())
+            if imported_users.empty and not result.data.empty:
+                imported_users = result.data[["user_id", "user_name"]].drop_duplicates().reset_index(drop=True)
+            self.state["imported_users"] = imported_users
 
             # Tính sẵn bộ 6 báo cáo toàn bộ dữ liệu
             self.state["full_wms_reports"] = self.transaction_model.build_full_wms_reports(result.data)
+            self.state["excel_ready_bytes"] = None
 
             # Reset lại bộ lọc cũ khi nạp bộ file mới
             self.state["selected_date_range"] = None
@@ -50,14 +131,14 @@ class TransactionController(BaseStateController):
     def get_filter_options(self) -> tuple[list, list]:
         """Lấy danh sách ngày và danh sách nhân viên duy nhất từ df_pallet_moves."""
         """Lấy danh sách ngày ca và nhân sự cho bộ lọc."""
-        df_moves = self.state.get(AppConfig.StateKeys.DF_PALLET_MOVES_TRANS_PRIME, pd.DataFrame())
-        if df_moves is None or df_moves.empty:
+        df = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
+        if df is None or df.empty or "shift_date" not in df.columns:
             return [], []
 
         # Chuyển shift_date (chuỗi 'YYYY-MM-DD') sang kiểu date để tương thích st.date_input
-        dates = sorted(pd.to_datetime(df_moves["shift_date"]).dt.date.unique().tolist())
+        dates = sorted(pd.to_datetime(df["shift_date"]).dt.date.unique().tolist())
         # Tạo nhãn hiển thị dạng "BID014 - TRANG, VU VAN" cho dễ tìm
-        users_df = df_moves[["user_id", "user_name"]].dropna().drop_duplicates()
+        users_df = df[["user_id", "user_name"]].dropna().drop_duplicates()
         user_options = sorted((users_df["user_id"] + " - " + users_df["user_name"]).tolist())
         return dates, user_options
 

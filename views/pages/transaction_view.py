@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import re
 from utils.constants import StatusBorder
 from views.components.sidebar_menu_trans import *
 from views.components.transaction_charts import TransactionCharts
@@ -132,7 +133,7 @@ class TransactionView(BaseStreamlitView):
 
             # 3. KHU VỰC 6 TAB BÁO CÁO
             col_cfg = TransactionCharts.get_column_configs()
-            tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
+            tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
                 "📊 1. Tổng hợp theo Ca",
                 "👷 2. KPI Nhân viên",
                 "⏰ 3. Nhịp độ theo Giờ",
@@ -140,7 +141,8 @@ class TransactionView(BaseStreamlitView):
                 "⚠️ 5. Hàng lỗi (Problem)",
                 "🚛 6. Chi tiết Chuyến xe",
                 "🔍 7. Transaction Detail",
-                "⚖️ 8. Phân tích OT & Hiệu suất"
+                "⚖️ 8. Phân tích OT & Hiệu suất",
+                "👷‍♂️ 9. Danh mục Nhân sự Kho"
             ])
 
             with tab1:
@@ -300,6 +302,158 @@ class TransactionView(BaseStreamlitView):
 
                     st.dataframe(df_eff, column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
 
+            with tab9:
+                st.subheader("📋 Danh mục Nhân sự Nhà Kho (Lưu trữ Parquet)")
+                st.caption("Tìm theo mã NV để sửa nhanh, tích chọn cột **Xóa?** để loại bỏ nhân viên nghỉ việc, sau đó bấm nút **Lưu** bên dưới.")
+
+                df_saved_staff, df_unmapped_users = self.transaction_controller.get_warehouse_staff_data()
+                # st.caption(f"📊 Hiện có **{len(df_saved_staff):,}** nhân sự kho (`user_id`) đang được lưu trong database.")
+
+                # Khu vực 1: Bảng chỉnh sửa & thêm mới trực tiếp (st.data_editor)
+                # 1. Ô tìm kiếm nhanh theo user_id (hoặc tên) ở Khu vực 1
+                search_saved_user = st.text_input(
+                    "🔍 Tìm kiếm nhanh trong Danh mục Nhân sự Kho (nhập Mã NV hoặc Họ tên):",
+                    placeholder="Ví dụ: BID014, BID025...",
+                    key="search_saved_staff_input"
+                )
+
+                # Lọc dữ liệu hiển thị lên bảng sửa
+                if search_saved_user.strip():
+                    tokens = [t.strip().lower() for t in re.split(r'[,\s;]+', search_saved_user.strip()) if t.strip()]
+                    pattern = "|".join(re.escape(t) for t in tokens)
+                    mask_match = (
+                        df_saved_staff["user_id"].str.lower().str.contains(pattern, na=False) |
+                        df_saved_staff["user_name"].str.lower().str.contains(pattern, na=False)
+                    )
+                    df_to_edit = df_saved_staff[mask_match].copy()
+                    df_untouched = df_saved_staff[~mask_match].copy() # Giữ lại những người không nằm trong kết quả tìm kiếm
+                else:
+                    df_to_edit = df_saved_staff.copy()
+                    df_untouched = pd.DataFrame(columns=df_saved_staff.columns)
+
+                df_to_edit.insert(0, "xoa", False)
+
+                # 2. Form chỉnh sửa & xóa an toàn
+                with st.form("form_warehouse_staff", border=False):
+                    st.caption(f"📊 Đang hiển thị **{len(df_to_edit):,} / {len(df_saved_staff):,}** nhân sự.")
+                    edited_staff = st.data_editor(
+                        df_to_edit,
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        height=380,
+                        column_config={
+                            "xoa": st.column_config.CheckboxColumn("Xóa?", default=False, help="Tích chọn nếu muốn xóa nhân sự này"),
+                            "user_id": st.column_config.TextColumn("Mã NV (User ID)*", required=True, help="Ví dụ: BID014"),
+                            "user_name": st.column_config.TextColumn("Họ và Tên*", required=True),
+                            "work_position": st.column_config.SelectboxColumn(
+                                "Vị trí làm việc",
+                                options=[
+                                    "Reach Truck", "Longfork", "Forklift",
+                                    "Tally Inbound", "Tally Outbound",
+                                    "Data Inbound", "Data Outbound", "Leader", "Supervisor"
+                                ],
+                                default="Nhân viên Kho",
+                                required=True
+                            )
+                        },
+                        key="editor_warehouse_staff"
+                    )
+
+                    submitted = st.form_submit_button("💾 Lưu thay đổi & Xóa mục đã chọn", type="primary")
+                    if submitted:
+                        # Loại bỏ các dòng được tích chọn Xóa trên bảng đang lọc
+                        if "xoa" in edited_staff.columns:
+                            edited_clean = edited_staff[edited_staff["xoa"] != True].drop(columns=["xoa"])
+                        else:
+                            edited_clean = edited_staff
+
+                        # Ghép phần vừa sửa/xóa với phần danh mục còn lại (df_untouched) để không bị mất dữ liệu!
+                        final_staff_to_save = pd.concat([df_untouched, edited_clean], ignore_index=True)
+
+                        is_ok, msg = self.transaction_controller.update_warehouse_staff(final_staff_to_save)
+                        if is_ok:
+                            st.success(msg)
+                            st.rerun()
+                        else:
+                            st.error(msg)
+
+                # Khu vực 2: Gợi ý các User mới phát hiện trong file CSV vừa upload (để phân loại Kho vs Xưởng)
+                # Khu vực 2: Gợi ý các User mới phát hiện trong file CSV vừa upload (hỗ trợ tìm kiếm hàng loạt)
+                if not df_unmapped_users.empty:
+                    st.divider()
+                    st.markdown(f"#### 🆕 Phát hiện **{len(df_unmapped_users)}** mã nhân viên trong file CSV chưa có trong danh mục Kho")
+                    st.caption("Nhập tên hoặc dán danh sách nhiều mã NV (cách nhau bởi dấu phẩy hoặc khoảng trắng) để lọc và thêm hàng loạt:")
+
+                    if "chk_select_all_unmapped" not in st.session_state:
+                        self.transaction_controller.state["chk_select_all_unmapped"] = False
+
+                    col_s, col_btn_all = st.columns([3.5, 1], vertical_alignment="bottom")
+                    with col_s:
+                        search_new_user = st.text_input(
+                            "Tìm kiếm nhanh / Lọc hàng loạt User mới:",
+                            placeholder="Ví dụ: BID014, BID025, NGUYEN VAN A...",
+                            key="search_unmapped_users_input"
+                        )
+                    with col_btn_all:
+                        is_all = self.transaction_controller.state["chk_select_all_unmapped"]
+                        btn_text = "☑️ Bỏ chọn tất cả" if is_all else "✅ Chọn tất cả kết quả"
+                        if st.button(btn_text, use_container_width=True):
+                            self.transaction_controller.state["chk_select_all_unmapped"] = not is_all
+                            st.rerun()
+
+                    select_all_filtered = self.transaction_controller.state["chk_select_all_unmapped"]
+
+                    df_filtered_new = df_unmapped_users.copy()
+
+                    # Lọc theo từ khóa đơn hoặc danh sách nhiều mã cách nhau bởi dấu phẩy / khoảng trắng
+                    if search_new_user.strip():
+                        tokens = [t.strip().lower() for t in re.split(r'[,\s;]+', search_new_user.strip()) if t.strip()]
+                        # Nếu người dùng gõ nhiều từ (tìm tên hoặc danh sách mã)
+                        pattern = "|".join(re.escape(t) for t in tokens)
+                        mask = (
+                            df_filtered_new["user_id"].str.lower().str.contains(pattern, na=False) |
+                            df_filtered_new["user_name"].str.lower().str.contains(pattern, na=False)
+                        )
+                        df_filtered_new = df_filtered_new[mask].copy()
+
+                    df_filtered_new["them_vao_kho"] = select_all_filtered
+                    df_filtered_new["vi_tri"] = "Nhân viên Kho"
+
+                    if df_filtered_new.empty:
+                        st.info("Không tìm thấy mã nhân viên nào khớp với từ khóa vừa nhập.")
+                    else:
+                        selected_new_df = st.data_editor(
+                            df_filtered_new,
+                            use_container_width=True,
+                            hide_index=True,
+                            height=350,
+                            disabled=["user_id", "user_name"],
+                            column_config={
+                                "them_vao_kho": st.column_config.CheckboxColumn("Thêm vào Kho?"),
+                                "user_id": st.column_config.TextColumn("Mã NV"),
+                                "user_name": st.column_config.TextColumn("Tên trên hệ thống"),
+                                "vi_tri": st.column_config.SelectboxColumn(
+                                    "Chọn vị trí làm việc",
+                                    options=[
+                                        "Reach Truck", "Longfork", "Forklift",
+                                        "Tally Inbound", "Tally Outbound",
+                                        "Data Inbound", "Data Outbound", "Leader", "Supervisor"
+                                    ]
+                                )
+                            },
+                            key="editor_unmapped_users"
+                        )
+
+                        to_add = selected_new_df[selected_new_df["them_vao_kho"] == True]
+                        if not to_add.empty and st.button(f"➕ Thêm {len(to_add)} nhân sự đã chọn vào Danh mục Kho", type="primary"):
+                            new_rows = to_add[["user_id", "user_name", "vi_tri"]].rename(columns={"vi_tri": "work_position"})
+                            combined_staff = pd.concat([df_saved_staff, new_rows], ignore_index=True)
+                            is_ok, msg = self.transaction_controller.update_warehouse_staff(combined_staff)
+                            if is_ok:
+                                self.transaction_controller.state["chk_select_all_unmapped"] = False
+                                st.success(msg)
+                                st.rerun()
+
             # 4. KHU VỰC XUẤT EXCEL Ở GÓC PHẢI BÊN DƯỚI (Gọn gàng, không làm rối thẻ Metric)
             st.divider()
             _, col_export = st.columns([4, 1])
@@ -323,6 +477,19 @@ class TransactionView(BaseStreamlitView):
     Tab 2 (Biểu đồ thanh ngang tô màu theo tốc độ): Vừa xếp hạng tổng số pallet, vừa phân biệt được ai làm nhiều nhờ tăng ca lâu (màu nhạt) và ai làm nhiều nhờ thao tác nhanh (màu xanh đậm).
     Tab 3 (Biểu đồ cột chồng theo giờ): Chỉ rõ giờ cao điểm nhập hàng, cấp hàng sản xuất và xuất hàng trong ngày để điều phối nhân sự xe nâng hợp lý.
     Tab 4 & Tab 5: Làm nổi bật ngay các tuyến đường vận chuyển chính và những mã hàng lỗi cần ưu tiên xử lý
+    --------------------------------------------------------------------------------------------------------
+    Để trả lời trực diện câu hỏi "Tại sao cùng sản lượng nhưng ngày A lại tốn nhiều người và nhiều giờ OT hơn ngày B?"
+    Biểu đồ 1 (Cột chồng Giờ chuẩn + Giờ OT kết hợp Đường Sản lượng Pallet): Cho thấy ngay những ngày sản lượng không tăng nhưng cột đỏ (Giờ OT) lại phình to
+    Biểu đồ 2 (Biểu đồ phân tán Scatter / Quadrant): Đặt Sản lượng Pallet ở trục ngang,
+    Tổng giờ công (hoặc Giờ OT) ở trục dọc và Số nhân sự là kích thước bong bóng — giúp bạn chọn 2 ngày có cùng sản lượng (nằm thẳng hàng dọc với nhau)
+    và thấy rõ ngày nào nằm cao hơn (tốn giờ & OT hơn) kèm lý do (do chở ít pallet/chuyến hơn hay do thời gian chết nhiều hơn)
+    Cách đọc nhanh nguyên nhân từ bảng & biểu đồ mới này
+    Khi nhìn vào 2 ngày có cùng mức tong_pallet (ví dụ đều ~3.000 pallet) nhưng ngày B có tong_gio_ot và gio_cong_tren_100_pl cao hơn hẳn ngày A,
+    bạn chỉ cần đối chiếu 3 cột nguyên nhân ngay trên bảng 8_Phan_Tich_OT_Hieu_Suat
+
+    tb_pallet_moi_chuyen giảm: Xe nâng chở lẻ 1–2 pallet/chuyến thay vì ghép 3–4 pallet/chuyến -> số chuyến xe tăng vọt kéo theo phải tăng ca
+    tong_phut_chet_15p tăng: Hàng hóa bị dồn cục bộ vào một khung giờ (do xe container đến trễ hoặc sản xuất đẩy hàng ra cuối ca), khiến đầu ca nhân sự ngồi chờ (thời gian chết >15p tăng) và cuối ca phải làm OT để giải phóng hàng
+    nhan_su_tang_ca vs tong_nhan_su: Ngày đó thiếu hụt đầu người đi làm (tong_nhan_su ít hơn) nên những người đi làm phải gánh thêm ca 12h/16h để bù sản lượng
 '''
 #======================================================================================================================
 # CODE CŨ V1 MỚI CÓ 2 TAB, CHƯA PHẢI 6 TAB

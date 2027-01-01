@@ -2,6 +2,7 @@ import logging
 from typing import List, Tuple, Dict, Any, Optional
 import csv
 import io
+import os
 import re
 import numpy as np
 import pandas as pd
@@ -23,6 +24,8 @@ class TransactionResult:
         self.error_message = error_message
 
 class TransactionModel:
+    STAFF_PARQUET_PATH = "D:/P&G/dashboard/my_database/warehouse_staff.parquet"  # Đường dẫn lưu danh mục nhân sự kho
+    STAFF_PARQUET_PATH_ON_SOURCE = "database/pg.db"
     SHIFTS_CONFIG = [
         ("Ca 1 (6h-14h)",      6.0, 14.0),
         ("Ca 1.12 (6h-18h)",   6.0, 18.0),
@@ -41,6 +44,39 @@ class TransactionModel:
     def get_master_location(self) -> pd.DataFrame:
         location = self.inventory_model.get_location()
         return location
+
+    def load_warehouse_staff(self) -> pd.DataFrame:
+        """Đọc danh sách nhân sự kho từ file Parquet (tạo bảng rỗng chuẩn cột nếu chưa có)."""
+        cols = ["user_id", "user_name", "work_position"]
+        if os.path.exists(self.STAFF_PARQUET_PATH):
+            try:
+                df_staff = pd.read_parquet(self.STAFF_PARQUET_PATH, engine="pyarrow")
+                for c in cols:
+                    if c not in df_staff.columns:
+                        df_staff[c] = ""
+                return df_staff[cols].astype(str)
+            except Exception:
+                return pd.DataFrame(columns=cols)
+        return pd.DataFrame(columns=cols)
+
+    
+
+    def save_warehouse_staff(self, df_staff: pd.DataFrame) -> tuple[bool, str]:
+        """Chuẩn hóa và lưu danh sách nhân sự kho xuống file Parquet."""
+        try:
+            os.makedirs(os.path.dirname(self.STAFF_PARQUET_PATH), exist_ok=True)
+            df_clean = df_staff[["user_id", "user_name", "work_position"]].copy()
+            
+            # Dọn khoảng trắng, viết hoa mã user_id và loại bỏ dòng trống / trùng mã
+            df_clean["user_id"] = df_clean["user_id"].fillna("").str.strip().str.upper()
+            df_clean["user_name"] = df_clean["user_name"].fillna("").str.strip()
+            df_clean["work_position"] = df_clean["work_position"].fillna("Nhân viên Kho").str.strip()
+            
+            df_clean = df_clean[df_clean["user_id"] != ""].drop_duplicates(subset=["user_id"], keep="last").reset_index(drop=True)
+            df_clean.to_parquet(self.STAFF_PARQUET_PATH, engine="pyarrow", index=False)
+            return True, f"Đã lưu thành công {len(df_clean)} nhân sự kho vào {self.STAFF_PARQUET_PATH}!"
+        except Exception as e:
+            return False, f"Lỗi khi lưu file nhân sự: {str(e)}"
     
     @staticmethod
     def _split_two_lines(series: pd.Series) -> tuple[pd.Series, pd.Series]:
@@ -143,7 +179,7 @@ class TransactionModel:
             list_result.clear()
 
             df_final = self.clean_transaction_prime(df_raw_final)
-            self.build_pallet_moves(df_final, force_recompute=True)
+            # self.build_pallet_moves(df_final, force_recompute=True)
 
             return TransactionResult(
                 status=ImportFileStatus.SUCCESS,
@@ -192,6 +228,7 @@ class TransactionModel:
 
         # Lọc bỏ user tự động & log hệ thống
         is_system_user = df["user_id"].str.startswith(("slDownload", "USR-"), na=False) | (df["user_id"] == "")
+        
         exclude_activities = frozenset({
             "location_status_change", "location_override",
             "location_allocate_to_empty_clear_automatic", "location_allocate_to_empty_set_automatic",
@@ -218,6 +255,20 @@ class TransactionModel:
         })
         df_clean = df[~is_system_user & ~df["activity"].isin(exclude_activities)].copy()
         del df
+
+        # Lưu danh sách user thô (đã bỏ system user) để gợi ý user mới ở Tab 9
+        self.last_imported_users = df_clean[["user_id", "user_name"]].drop_duplicates().reset_index(drop=True)
+        # Lọc chỉ giữ lại nhân viên thuộc danh mục Kho (nếu danh mục đã được thiết lập)
+        df_wh_staff = self.load_warehouse_staff()
+        if not df_wh_staff.empty:
+            valid_wh_ids = set(df_wh_staff["user_id"])
+            df_clean = df_clean[df_clean["user_id"].isin(valid_wh_ids)].copy()
+            # Cập nhật lại tên chuẩn & gắn thêm vị trí làm việc từ danh mục
+            staff_map = df_wh_staff.set_index("user_id")
+            df_clean["user_name"] = df_clean["user_id"].map(staff_map["user_name"]).fillna(df_clean["user_name"])
+            df_clean["work_position"] = df_clean["user_id"].map(staff_map["work_position"]).fillna("Nhân viên Kho")
+        else:
+            df_clean["work_position"] = "Chưa phân loại"
 
         # 2. Gộp cặp Pickup -> Deposit qua iPad bằng shift(-1)
         is_dest_ipad = (df_clean["dest_loc"] == df_clean["device"]) | (df_clean["dest_area"] == "RDTS")
@@ -284,7 +335,7 @@ class TransactionModel:
         # Sắp xếp lại thứ tự các cột cho thuận mắt (bỏ các cột nháp không nằm trong danh sách)
         final_cols = [
             "shift_date", "hour", "pickup_time", "deposit_time", "duration_sec",
-            "user_id", "user_name",
+            "user_id", "user_name", "work_position",
             "lpn", "item", "quantity", "uom",
             "real_src_loc", "real_dest_loc", "real_src_area", "real_dest_area",
             "task_group", "activity", "operation", "warehouse", "device", "move_reference"
@@ -406,13 +457,13 @@ class TransactionModel:
             "tong_so_chuyen_xe", "tong_so_pallet", "nang_suat_pallet_gio",
             "tb_pallet_moi_chuyen", "chuyen_cho_4_pallet", "chuyen_quet_don_tren_4_pl",
             "tg_chay_co_tai_tb_sec", "so_lan_nghi_tren_15p", "tong_phut_nghi_tren_15p"
-        ]
+        ] # "work_position"
         rpt_staff = rpt_staff[cols_staff].sort_values(["shift_date", "ca_lam_viec", "tong_so_pallet"], ascending=[True, True, False]).reset_index(drop=True)
 
         # 3. Overtime, hiệu suất
         # --- BỔ SUNG TÍNH GIỜ CHUẨN & GIỜ TĂNG CA (OT) CHO TỪNG NHÂN VIÊN ---
-        # Quy ước: Thời gian hiện diện vượt quá 8.5 tiếng (tính cả 30p nghỉ giữa ca) được tính là giờ OT
-        rpt_staff["gio_ot"] = np.maximum(0, rpt_staff["tong_gio_hien_dien"] - 8.5).round(2)
+        # Quy ước: Thời gian hiện diện vượt quá 8 tiếng (tính cả 30p nghỉ giữa ca) được tính là giờ OT
+        rpt_staff["gio_ot"] = np.maximum(0, rpt_staff["tong_gio_hien_dien"] - 8).round(2)
         rpt_staff["gio_chuan"] = (rpt_staff["tong_gio_hien_dien"] - rpt_staff["gio_ot"]).round(2)
         rpt_staff["co_tang_ca"] = rpt_staff["gio_ot"] > 0.5  # Cờ đánh dấu nhân viên có làm OT trong ngày
 
@@ -551,89 +602,85 @@ class TransactionModel:
 
 ###################################################################################################
 # CODE CŨ, VERSION NÀY KHÔNG CẦN DÙNG ĐẾN NỮA
-    def build_pallet_moves(self, df_final: pd.DataFrame, force_recompute: bool = False):
-        if self.pallet_moves is not None and not force_recompute:
-            return self.pallet_moves
+    # def build_pallet_moves(self, df_final: pd.DataFrame, force_recompute: bool = False):
+    #     if self.pallet_moves is not None and not force_recompute:
+    #         return self.pallet_moves
 
-        if df_final is None or df_final.empty:
-            self.pallet_moves = pd.DataFrame()
-            return self.pallet_moves
+    #     if df_final is None or df_final.empty:
+    #         self.pallet_moves = pd.DataFrame()
+    #         return self.pallet_moves
 
-        self.pallet_moves = (
-            df_final.groupby(
-                ["shift_date", "user_id", "user_name", "deposit_time", "lpn"],
-                as_index=False,
-                dropna=False,
-                observed=True
-            )
-            .agg(
-                total_qty=("quantity", "sum"),
-                move_duration=("duration_sec", "max")
-            )
-        )
-        return self.pallet_moves
+    #     self.pallet_moves = (
+    #         df_final.groupby(
+    #             ["shift_date", "user_id", "user_name", "deposit_time", "lpn"],
+    #             as_index=False,
+    #             dropna=False,
+    #             observed=True
+    #         )
+    #         .agg(
+    #             total_qty=("quantity", "sum"),
+    #             move_duration=("duration_sec", "max")
+    #         )
+    #     )
+    #     return self.pallet_moves
 
-    def _aggregate_kpi(
-        self,
-        df_pallet_moves: pd.DataFrame,
-        group_cols: list,
-        pallet_col_name: str,
-        qty_col_name: str,
-        sort_cols: list,
-        ascending: list
-    ) -> TransactionResult:
-        try:
-            if df_pallet_moves is None or df_pallet_moves.empty:
-                return TransactionResult(
-                    status=ImportFileStatus.INVALID,
-                    error_message="Chưa có dữ liệu pallet moves để thống kê KPI."
-                )
+    # def _aggregate_kpi(
+    #     self,
+    #     df_pallet_moves: pd.DataFrame,
+    #     group_cols: list,
+    #     pallet_col_name: str,
+    #     qty_col_name: str,
+    #     sort_cols: list,
+    #     ascending: list
+    # ) -> TransactionResult:
+    #     try:
+    #         if df_pallet_moves is None or df_pallet_moves.empty:
+    #             return TransactionResult(
+    #                 status=ImportFileStatus.INVALID,
+    #                 error_message="Chưa có dữ liệu pallet moves để thống kê KPI."
+    #             )
 
-            df_kpi = (
-                df_pallet_moves.groupby(group_cols, as_index=False, dropna=False, observed=True)
-                .agg(**{
-                    pallet_col_name: ("lpn", "count"),
-                    qty_col_name: ("total_qty", "sum"),
-                    "avg_duration_sec": ("move_duration", "mean")
-                })
-                .sort_values(sort_cols, ascending=ascending)
-                .reset_index(drop=True)
-            )
-            df_kpi["avg_duration_sec"] = df_kpi["avg_duration_sec"].round(1)
+    #         df_kpi = (
+    #             df_pallet_moves.groupby(group_cols, as_index=False, dropna=False, observed=True)
+    #             .agg(**{
+    #                 pallet_col_name: ("lpn", "count"),
+    #                 qty_col_name: ("total_qty", "sum"),
+    #                 "avg_duration_sec": ("move_duration", "mean")
+    #             })
+    #             .sort_values(sort_cols, ascending=ascending)
+    #             .reset_index(drop=True)
+    #         )
+    #         df_kpi["avg_duration_sec"] = df_kpi["avg_duration_sec"].round(1)
 
-            return TransactionResult(
-                status=ImportFileStatus.SUCCESS,
-                data=df_kpi
-            )
-        except Exception as e:
-            return TransactionResult(
-                status=ImportFileStatus.SYSTEM_ERROR,
-                error_message=f"Lỗi tổng hợp báo cáo KPI: {str(e)}"
-            )
+    #         return TransactionResult(
+    #             status=ImportFileStatus.SUCCESS,
+    #             data=df_kpi
+    #         )
+    #     except Exception as e:
+    #         return TransactionResult(
+    #             status=ImportFileStatus.SYSTEM_ERROR,
+    #             error_message=f"Lỗi tổng hợp báo cáo KPI: {str(e)}"
+    #         )
 
-    def report_kpi_by_user(self, df_pallet_moves: pd.DataFrame) -> TransactionResult:
-        return self._aggregate_kpi(
-            df_pallet_moves=df_pallet_moves,
-            group_cols=["user_id", "user_name"],
-            pallet_col_name="total_pallets",
-            qty_col_name="total_quantity",
-            sort_cols=["total_pallets"],
-            ascending=[False]
-        )
+    # def report_kpi_by_user(self, df_pallet_moves: pd.DataFrame) -> TransactionResult:
+    #     return self._aggregate_kpi(
+    #         df_pallet_moves=df_pallet_moves,
+    #         group_cols=["user_id", "user_name"],
+    #         pallet_col_name="total_pallets",
+    #         qty_col_name="total_quantity",
+    #         sort_cols=["total_pallets"],
+    #         ascending=[False]
+    #     )
 
-    def report_kpi_by_user_date(self, df_pallet_moves: pd.DataFrame) -> TransactionResult:
-        return self._aggregate_kpi(
-            df_pallet_moves=df_pallet_moves,
-            group_cols=["shift_date", "user_id", "user_name"],
-            pallet_col_name="daily_pallets",
-            qty_col_name="daily_quantity",
-            sort_cols=["shift_date", "daily_pallets"],
-            ascending=[True, False]
-        )
-    
-
-   
-
+    # def report_kpi_by_user_date(self, df_pallet_moves: pd.DataFrame) -> TransactionResult:
+    #     return self._aggregate_kpi(
+    #         df_pallet_moves=df_pallet_moves,
+    #         group_cols=["shift_date", "user_id", "user_name"],
+    #         pallet_col_name="daily_pallets",
+    #         qty_col_name="daily_quantity",
+    #         sort_cols=["shift_date", "daily_pallets"],
+    #         ascending=[True, False]
+    #     )
 #====================================================================================
 # BẢN VÁ LỖI NẾU FILE IMPORT THIẾU "
 # def read_file_transaction_csv(self, linkfile_trans_csv) -> pd.DataFrame:
@@ -696,7 +743,7 @@ class TransactionModel:
 
 #     return df_raw
 ###########################################################################################################
-# VERSION CŨ BẢN ĐẦU TIÊN
+# VERSION CŨ ĐỌC FILE TRANSACTION CSV UPLOADED BẢN ĐẦU TIÊN
     # def read_file_transaction_csv(self, linkfile_trans_csv) -> pd.DataFrame:
     #         try:
     #             # 1. Chuyển đổi an toàn nếu đầu vào là bytes hoặc UploadedFile
@@ -948,3 +995,4 @@ class TransactionModel:
     #         ascending=[True, False]
     #     )
     ###################################################################################################
+    
