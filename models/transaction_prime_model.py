@@ -26,7 +26,7 @@ class TransactionResult:
 class TransactionModel:
     STAFF_PARQUET_PATH_ON_DISK: ClassVar[str] = "D:/P&G/dashboard/my_database/warehouse_staff.parquet"  # Đường dẫn lưu danh mục nhân sự kho
     STAFF_PARQUET_PATH_ON_SOURCE: ClassVar[str] = "database/warehouse_staff.parquet"
-    STAFF_PARQUET_PATH: ClassVar[str] = ""
+    STAFF_PARQUET_PATH: ClassVar[str] = "database/warehouse_staff.parquet"
     SHIFTS_CONFIG = [
         ("Ca 1 (6h-14h)",      6.0, 14.0),
         ("Ca 1.12 (6h-18h)",   6.0, 18.0),
@@ -64,7 +64,7 @@ class TransactionModel:
         """Đọc danh sách nhân sự kho từ file Parquet (tạo bảng rỗng chuẩn cột nếu chưa có)."""
         cols = ["user_id", "user_name", "work_position"]
         try:
-            #Lấy path database trên máy nếu chạy local, lấy trong file nguồn nếu chạy streamlit could
+            #Lấy path trên máy nếu chạy local, lấy trong file nguồn nếu chạy streamlit could
             if os.path.exists(self.STAFF_PARQUET_PATH_ON_DISK):
                 self.PATH_PARQUET_STAFF = self.STAFF_PARQUET_PATH_ON_DISK
             else:
