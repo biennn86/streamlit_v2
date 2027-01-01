@@ -199,90 +199,88 @@ class TransactionController(BaseStateController):
 
 ######################################################################################################################
 # DÙNG CHO VERSION ĐẦU TIÊN CÓ 2 TAB. TRANSACTION VÀ TRANSACTION DETAIL
-    def get_kpi_by_user(self, date_range: tuple = None, selected_users: list = None) -> tuple[bool, pd.DataFrame, str]:
-        df_filtered = self._filter_pallet_moves(date_range, selected_users)
-        if df_filtered.empty:
-            return False, pd.DataFrame(), "Không có dữ liệu phù hợp với bộ lọc hiện tại."
+    # def get_kpi_by_user(self, date_range: tuple = None, selected_users: list = None) -> tuple[bool, pd.DataFrame, str]:
+    #     df_filtered = self._filter_pallet_moves(date_range, selected_users)
+    #     if df_filtered.empty:
+    #         return False, pd.DataFrame(), "Không có dữ liệu phù hợp với bộ lọc hiện tại."
 
-        result = self.transaction_model.report_kpi_by_user(df_filtered)
-        if result.status == ImportFileStatus.SUCCESS:
-            return True, result.data, "Tải báo cáo thành công."
-        return False, pd.DataFrame(), result.error_message
+    #     result = self.transaction_model.report_kpi_by_user(df_filtered)
+    #     if result.status == ImportFileStatus.SUCCESS:
+    #         return True, result.data, "Tải báo cáo thành công."
+    #     return False, pd.DataFrame(), result.error_message
 
-    def get_kpi_by_user_date(self, date_range: tuple = None, selected_users: list = None) -> tuple[bool, pd.DataFrame, str]:
-        df_filtered = self._filter_pallet_moves(date_range, selected_users)
-        if df_filtered.empty:
-            return False, pd.DataFrame(), "Không có dữ liệu phù hợp với bộ lọc hiện tại."
+    # def get_kpi_by_user_date(self, date_range: tuple = None, selected_users: list = None) -> tuple[bool, pd.DataFrame, str]:
+    #     df_filtered = self._filter_pallet_moves(date_range, selected_users)
+    #     if df_filtered.empty:
+    #         return False, pd.DataFrame(), "Không có dữ liệu phù hợp với bộ lọc hiện tại."
 
-        result = self.transaction_model.report_kpi_by_user_date(df_filtered)
-        if result.status == ImportFileStatus.SUCCESS:
-            return True, result.data, "Tải báo cáo thành công."
-        return False, pd.DataFrame(), result.error_message
+    #     result = self.transaction_model.report_kpi_by_user_date(df_filtered)
+    #     if result.status == ImportFileStatus.SUCCESS:
+    #         return True, result.data, "Tải báo cáo thành công."
+    #     return False, pd.DataFrame(), result.error_message
 
-    def get_kpi_summary(self, date_range: tuple = None, selected_users: list = None) -> dict:
-        """Tính các chỉ số tổng quan cho 4 thẻ st.metric."""
-        df_filtered = self._filter_pallet_moves(date_range, selected_users)
+    # def get_kpi_summary(self, date_range: tuple = None, selected_users: list = None) -> dict:
+    #     """Tính các chỉ số tổng quan cho 4 thẻ st.metric."""
+    #     df_filtered = self._filter_pallet_moves(date_range, selected_users)
         
-        if df_filtered.empty:
-            return {
-                "total_pallets": 0,
-                "total_quantity": 0.0,
-                "avg_duration_sec": 0.0,
-                "active_users": 0
-            }
+    #     if df_filtered.empty:
+    #         return {
+    #             "total_pallets": 0,
+    #             "total_quantity": 0.0,
+    #             "avg_duration_sec": 0.0,
+    #             "active_users": 0
+    #         }
 
-        return {
-            "total_pallets": int(len(df_filtered)),
-            "total_quantity": float(df_filtered["total_qty"].sum()),
-            "avg_duration_sec": round(float(df_filtered["move_duration"].mean()), 1),
-            "active_users": int(df_filtered["user_id"].nunique())
-        }
+    #     return {
+    #         "total_pallets": int(len(df_filtered)),
+    #         "total_quantity": float(df_filtered["total_qty"].sum()),
+    #         "avg_duration_sec": round(float(df_filtered["move_duration"].mean()), 1),
+    #         "active_users": int(df_filtered["user_id"].nunique())
+    #     }
 
-    def get_transaction_detail(
-        self, 
-        date_range: tuple = None, 
-        selected_users: list = None,
-        search_keyword: str = ""
-    ) -> tuple[bool, pd.DataFrame, str]:
+    # def get_transaction_detail(
+    #     self, 
+    #     date_range: tuple = None, 
+    #     selected_users: list = None,
+    #     search_keyword: str = ""
+    # ) -> tuple[bool, pd.DataFrame, str]:
         
-        """Lấy bảng transaction_prime đã làm sạch, có hỗ trợ lọc ngày, nhân viên và tìm kiếm nhanh."""
-        df_detail = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
-        if df_detail is None or df_detail.empty:
-            return False, pd.DataFrame(), "Chưa có dữ liệu chi tiết giao dịch."
+    #     """Lấy bảng transaction_prime đã làm sạch, có hỗ trợ lọc ngày, nhân viên và tìm kiếm nhanh."""
+    #     df_detail = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
+    #     if df_detail is None or df_detail.empty:
+    #         return False, pd.DataFrame(), "Chưa có dữ liệu chi tiết giao dịch."
 
-        df_filtered = df_detail
+    #     df_filtered = df_detail
 
-        # 1. Lọc theo khoảng ngày
-        if date_range and len(date_range) == 2:
-            start_str = str(date_range[0])
-            end_str = str(date_range[1])
-            df_filtered = df_filtered[
-                (df_filtered["shift_date"] >= start_str) &
-                (df_filtered["shift_date"] <= end_str)
-            ]
+    #     # 1. Lọc theo khoảng ngày
+    #     if date_range and len(date_range) == 2:
+    #         start_str = str(date_range[0])
+    #         end_str = str(date_range[1])
+    #         df_filtered = df_filtered[
+    #             (df_filtered["shift_date"] >= start_str) &
+    #             (df_filtered["shift_date"] <= end_str)
+    #         ]
 
-        # 2. Lọc theo nhân viên
-        if selected_users:
-            user_codes = [u.split(" - ")[0] for u in selected_users]
-            df_filtered = df_filtered[df_filtered["user_id"].isin(user_codes)]
+    #     # 2. Lọc theo nhân viên
+    #     if selected_users:
+    #         user_codes = [u.split(" - ")[0] for u in selected_users]
+    #         df_filtered = df_filtered[df_filtered["user_id"].isin(user_codes)]
 
-        # 3. Tìm kiếm nhanh theo LPN, Item hoặc Vị trí (nếu người dùng nhập từ khóa)
-        if search_keyword and search_keyword.strip():
-            kw = search_keyword.strip().lower()
-            mask = (
-                df_filtered["lpn"].astype(str).str.lower().str.contains(kw, na=False) |
-                df_filtered["item"].astype(str).str.lower().str.contains(kw, na=False) |
-                df_filtered["real_src_loc"].astype(str).str.lower().str.contains(kw, na=False) |
-                df_filtered["real_dest_loc"].astype(str).str.lower().str.contains(kw, na=False)
-            )
-            df_filtered = df_filtered[mask]
+    #     # 3. Tìm kiếm nhanh theo LPN, Item hoặc Vị trí (nếu người dùng nhập từ khóa)
+    #     if search_keyword and search_keyword.strip():
+    #         kw = search_keyword.strip().lower()
+    #         mask = (
+    #             df_filtered["lpn"].astype(str).str.lower().str.contains(kw, na=False) |
+    #             df_filtered["item"].astype(str).str.lower().str.contains(kw, na=False) |
+    #             df_filtered["real_src_loc"].astype(str).str.lower().str.contains(kw, na=False) |
+    #             df_filtered["real_dest_loc"].astype(str).str.lower().str.contains(kw, na=False)
+    #         )
+    #         df_filtered = df_filtered[mask]
 
-        if df_filtered.empty:
-            return False, pd.DataFrame(), "Không tìm thấy dòng giao dịch nào khớp với điều kiện lọc."
+    #     if df_filtered.empty:
+    #         return False, pd.DataFrame(), "Không tìm thấy dòng giao dịch nào khớp với điều kiện lọc."
 
-        return True, df_filtered, f"Tìm thấy {len(df_filtered):,} giao dịch."
-
-   
+    #     return True, df_filtered, f"Tìm thấy {len(df_filtered):,} giao dịch."
 
 ###########################################################################################
     # def get_kpi_by_user(self) -> tuple[bool, pd.DataFrame, str]:

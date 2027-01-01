@@ -406,7 +406,7 @@ class TransactionCharts:
             "phut_nghi_som": st.column_config.NumberColumn("Nghỉ Sớm (Phút)"),
             "tb_phut_vao_tre": st.column_config.NumberColumn("TB Vào Trễ"),
             "tb_phut_nghi_som": st.column_config.NumberColumn("TB Nghỉ Sớm"),
-            "so_lan_nghi_tren_15p": st.column_config.NumberColumn("Số Lần Nghỉ >15p", format="%d lần"),
+            "so_lan_nghi_tren_15p": st.column_config.NumberColumn("Số Lần Nghỉ >15p"),
             "tong_phut_nghi_tren_15p": st.column_config.NumberColumn("Tổng Phút Nghỉ >15p"),
             "tong_phut_loss_tren_15p": st.column_config.NumberColumn("Tổng Phút Loss >15p"),
 
@@ -455,6 +455,7 @@ class TransactionCharts:
             "real_dest_loc": st.column_config.TextColumn("Vị Trí Đích"),
 
             # Nhóm Phân tích OT & Hiệu suất Nhân lực (Bảng 8)
+            "co_tang_ca": st.column_config.CheckboxColumn("Có Tăng Ca"),
             "tong_nhan_su": st.column_config.NumberColumn("Tổng Nhân Sự"),
             "nhan_su_tang_ca": st.column_config.NumberColumn("Nhân Sự Tăng Ca"),
             "tong_gio_cong": st.column_config.NumberColumn("Tổng Giờ Công"),

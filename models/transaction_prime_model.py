@@ -549,6 +549,8 @@ class TransactionModel:
                 df_sheet.head(1_000_000).to_excel(writer, sheet_name=sheet_name, index=False)
         return output.getvalue()
 
+###################################################################################################
+# CODE CŨ, VERSION NÀY KHÔNG CẦN DÙNG ĐẾN NỮA
     def build_pallet_moves(self, df_final: pd.DataFrame, force_recompute: bool = False):
         if self.pallet_moves is not None and not force_recompute:
             return self.pallet_moves
