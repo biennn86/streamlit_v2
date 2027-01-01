@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -379,6 +380,63 @@ class TransactionCharts:
         return fig
 
     @staticmethod
+    def plot_position_performance(df_pos: pd.DataFrame) -> go.Figure:
+        """Biểu đồ so sánh Tổng Pallet (Cột) & Năng suất thực tế PL/giờ (Đường) theo Vị trí làm việc."""
+        if df_pos.empty:
+            return go.Figure()
+
+        df_plot = (
+            df_pos.groupby("vi_tri", as_index=False)
+            .agg(
+                tong_pallet=("tong_pallet", "sum"),
+                tong_gio=("tong_gio_cong", "sum"),
+                so_nhan_su=("so_nhan_su", "max")
+            )
+            .sort_values("tong_pallet", ascending=False)
+        )
+        df_plot["nang_suat_tb"] = np.where(
+            df_plot["tong_gio"] > 0,
+            (df_plot["tong_pallet"] / df_plot["tong_gio"]).round(1),
+            0.0
+        )
+
+        fig = make_subplots(specs=[[{"secondary_y": True}]])
+        fig.add_trace(
+            go.Bar(
+                x=df_plot["vi_tri"],
+                y=df_plot["tong_pallet"],
+                name="Tổng Sản Lượng (Pallet)",
+                marker_color="#0ea5e9",
+                text=df_plot["tong_pallet"],
+                textposition="outside"
+            ),
+            secondary_y=False
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=df_plot["vi_tri"],
+                y=df_plot["nang_suat_tb"],
+                name="Năng suất Thực tế (PL/giờ)",
+                mode="lines+markers+text",
+                text=df_plot["nang_suat_tb"],
+                textposition="top center",
+                line=dict(color="#f97316", width=3),
+                marker=dict(size=9)
+            ),
+            secondary_y=True
+        )
+        fig.update_layout(
+            title=dict(text="So sánh Sản lượng & Năng suất Thực tế theo từng Vị trí làm việc", x=0.5, xanchor="center"),
+            height=420,
+            margin=dict(l=20, r=20, t=60, b=30),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
+            hovermode="x unified"
+        )
+        fig.update_yaxes(title_text="Tổng số Pallet", secondary_y=False)
+        fig.update_yaxes(title_text="Năng suất (PL/giờ)", secondary_y=True, showgrid=False)
+        return fig
+
+    @staticmethod
     def get_column_configs() -> dict:
         """Từ điển đổi tên cột sang tiếng Việt có dấu và định dạng số cho st.dataframe."""
         
@@ -400,6 +458,7 @@ class TransactionCharts:
             # Nhóm Nhân sự & Kỷ luật
             "user_id": st.column_config.TextColumn("Mã NV"),
             "user_name": st.column_config.TextColumn("Họ và Tên"),
+            "vi_tri": st.column_config.TextColumn("Vị Trí Làm Việc"),
             "so_nhan_su": st.column_config.NumberColumn("Số Nhân Sự"),
             "nhom_viec_chinh": st.column_config.TextColumn("Nhóm Việc Chính"),
             "phut_vao_viec_tre": st.column_config.NumberColumn("Vào Trễ (Phút)"),
@@ -468,6 +527,16 @@ class TransactionCharts:
             "tong_phut_tre_som": st.column_config.NumberColumn("Tổng Phút Trễ / Sớm"),
             "gio_ot": st.column_config.NumberColumn("Giờ OT"),
             "gio_chuan": st.column_config.NumberColumn("Giờ Chuẩn"),
+
+            # Định mức KPI nhân viên
+            "kpi_muc_tieu_pl_gio": st.column_config.NumberColumn("Định Mức KPI", format="%.1f PL/h"),
+            "ty_le_dat_kpi_pct": st.column_config.ProgressColumn(
+                "Tỷ Lệ Đạt KPI (%)",
+                format="%.1f%%",
+                min_value=0,
+                max_value=130,
+            ),
+            "danh_gia_kpi": st.column_config.TextColumn("Đánh Giá KPI"),
         }
 
 '''

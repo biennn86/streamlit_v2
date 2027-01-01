@@ -1,5 +1,5 @@
 import logging
-from typing import List, Tuple, Dict, Any, Optional
+from typing import List, Tuple, Dict, Any, Optional, ClassVar
 import csv
 import io
 import os
@@ -24,8 +24,9 @@ class TransactionResult:
         self.error_message = error_message
 
 class TransactionModel:
-    STAFF_PARQUET_PATH = "D:/P&G/dashboard/my_database/warehouse_staff.parquet"  # Đường dẫn lưu danh mục nhân sự kho
-    STAFF_PARQUET_PATH_ON_SOURCE = "database/pg.db"
+    STAFF_PARQUET_PATH_ON_DISK: ClassVar[str] = "D:/P&G/dashboard/my_database/warehouse_staff.parquet"  # Đường dẫn lưu danh mục nhân sự kho
+    STAFF_PARQUET_PATH_ON_SOURCE: ClassVar[str] = "database/pg.db"
+    STAFF_PARQUET_PATH: ClassVar[str] = ""
     SHIFTS_CONFIG = [
         ("Ca 1 (6h-14h)",      6.0, 14.0),
         ("Ca 1.12 (6h-18h)",   6.0, 18.0),
@@ -37,6 +38,20 @@ class TransactionModel:
         ("Ca 2.12 (18h-6h)",  18.0, 30.0),
         ("Ca 3 (22h-6h)",     22.0, 30.0),
     ]
+    # Định mức năng suất chuẩn (Pallet/giờ) cho từng vị trí (bạn có thể tùy chỉnh con số thực tế tại kho)
+    POSITION_KPI_TARGETS = {
+        "Reach Truck": 25.0,
+        "Longfork": 30.0,
+        "Forklift": 12.0,
+        "Tally Inbound": 30.0,
+        "Tally Outbound": 25.0,
+        "Data Inbound": 15.0,
+        "Data Outbound": 15.0,
+        "Leader": 10.0,
+        "Supervisor": 5.0,
+        "Nhân viên Kho": 20.0
+    }
+    FORKLIFT_GROUP = {"Reach Truck", "Longfork", "Forklift"}
     def __init__(self, inventory: InventoryModel):
         self.inventory_model = inventory
         self.pallet_moves = None
@@ -48,18 +63,20 @@ class TransactionModel:
     def load_warehouse_staff(self) -> pd.DataFrame:
         """Đọc danh sách nhân sự kho từ file Parquet (tạo bảng rỗng chuẩn cột nếu chưa có)."""
         cols = ["user_id", "user_name", "work_position"]
-        if os.path.exists(self.STAFF_PARQUET_PATH):
-            try:
-                df_staff = pd.read_parquet(self.STAFF_PARQUET_PATH, engine="pyarrow")
-                for c in cols:
-                    if c not in df_staff.columns:
-                        df_staff[c] = ""
-                return df_staff[cols].astype(str)
-            except Exception:
-                return pd.DataFrame(columns=cols)
-        return pd.DataFrame(columns=cols)
-
-    
+        try:
+            #Lấy path database trên máy nếu chạy local, lấy trong file nguồn nếu chạy streamlit could
+            if os.path.exists(self.STAFF_PARQUET_PATH_ON_DISK):
+                self.PATH_PARQUET_STAFF = self.STAFF_PARQUET_PATH_ON_DISK
+            else:
+                self.PATH_PARQUET_STAFF = self.STAFF_PARQUET_PATH_ON_SOURCE
+            
+            df_staff = pd.read_parquet(self.PATH_PARQUET_STAFF, engine="pyarrow")
+            for c in cols:
+                if c not in df_staff.columns:
+                    df_staff[c] = ""
+            return df_staff[cols].astype(str)
+        except Exception:
+            return pd.DataFrame(columns=cols)
 
     def save_warehouse_staff(self, df_staff: pd.DataFrame) -> tuple[bool, str]:
         """Chuẩn hóa và lưu danh sách nhân sự kho xuống file Parquet."""
@@ -373,7 +390,7 @@ class TransactionModel:
         return df_staff
 
     def build_full_wms_reports(self, df_final: pd.DataFrame) -> dict[str, pd.DataFrame]:
-        """Tính toàn bộ 6 bảng báo cáo KPI kho từ bảng df_final đã làm sạch."""
+        """Tính toàn bộ các bảng báo cáo KPI kho từ bảng df_final đã làm sạch."""
         if df_final is None or df_final.empty:
             return {}
 
@@ -391,18 +408,17 @@ class TransactionModel:
         )
         df["trip_id"] = is_new_trip.groupby([df["shift_date"], df["user_id"]]).cumsum()
 
-        # Hàm phụ gom các giá trị duy nhất khác rỗng thành chuỗi ngăn cách bởi dấu phẩy
         join_unique = lambda s: ", ".join(dict.fromkeys(x for x in s.dropna().astype(str) if x.strip()))
 
         df_trips = (
-            df.groupby(["shift_date", "user_id", "user_name", "task_group", "trip_id"], as_index=False)
+            df.groupby(["shift_date", "user_id", "user_name", "work_position", "task_group", "trip_id"], as_index=False)
             .agg(
                 src_area=("real_src_area", "first"),
-                src_locs=("real_src_loc", join_unique),      # <--- Danh sách vị trí lấy hàng thực tế
+                src_locs=("real_src_loc", join_unique),
                 dest_area=("real_dest_area", "first"),
-                dest_locs=("real_dest_loc", join_unique),    # <--- Danh sách vị trí hạ hàng thực tế
+                dest_locs=("real_dest_loc", join_unique),
                 so_pallet_tren_chuyen=("lpn", "nunique"),
-                danh_sach_lpn=("lpn", join_unique),          # <--- Chi tiết các mã LPN trong chuyến
+                danh_sach_lpn=("lpn", join_unique),
                 bat_dau_lay=("pickup_time", "min"),
                 lay_xong=("pickup_time", "max"),
                 bat_dau_ha=("deposit_time", "min"),
@@ -421,10 +437,11 @@ class TransactionModel:
         df_trips["nghi_tren_15p"]      = df_trips["gap_giua_2_chuyen_sec"] > 900
         df_trips["phut_nghi_tren_15p"] = np.where(df_trips["nghi_tren_15p"], df_trips["gap_giua_2_chuyen_sec"] / 60.0, 0)
 
-        # 2. Báo cáo KPI Nhân viên kèm phân ca & kỷ luật giờ giấc
+        # 2. Báo cáo KPI Nhân viên kèm phân ca, kỷ luật giờ giấc & định mức KPI
         rpt_staff = (
             df_trips.groupby(["shift_date", "user_id", "user_name"], as_index=False)
             .agg(
+                vi_tri=("work_position", "first"),
                 nhom_viec_chinh=("task_group", lambda x: x.mode().iloc[0] if not x.mode().empty else ""),
                 gio_quet_dau=("bat_dau_lay", "min"),
                 gio_quet_cuoi=("ha_xong", "max"),
@@ -444,32 +461,84 @@ class TransactionModel:
         rpt_staff["tong_gio_hien_dien"] = (
             (rpt_staff["gio_quet_cuoi"] - rpt_staff["gio_quet_dau"]).dt.total_seconds() / 3600.0
         ).round(2)
+
+        rpt_staff["gio_ot"] = np.maximum(0, rpt_staff["tong_gio_hien_dien"] - 8.0).round(2)
+        rpt_staff["gio_chuan"] = (rpt_staff["tong_gio_hien_dien"] - rpt_staff["gio_ot"]).round(2)
         rpt_staff["nang_suat_pallet_gio"] = np.where(
             rpt_staff["tong_gio_hien_dien"] > 0,
             (rpt_staff["tong_so_pallet"] / rpt_staff["tong_gio_hien_dien"]).round(1),
             rpt_staff["tong_so_pallet"]
         )
 
+        rpt_staff["kpi_muc_tieu_pl_gio"] = rpt_staff["vi_tri"].map(self.POSITION_KPI_TARGETS).fillna(20.0)
+        rpt_staff["ty_le_dat_kpi_pct"] = np.where(
+            rpt_staff["kpi_muc_tieu_pl_gio"] > 0,
+            (rpt_staff["nang_suat_pallet_gio"] / rpt_staff["kpi_muc_tieu_pl_gio"] * 100).round(1),
+            100.0
+        )
+        rpt_staff["danh_gia_kpi"] = np.where(
+            rpt_staff["ty_le_dat_kpi_pct"] >= 100.0,
+            "✅ Đạt định mức",
+            "⚠️ Chưa đạt"
+        )
+
         cols_staff = [
-            "shift_date", "ca_lam_viec", "user_id", "user_name", "nhom_viec_chinh",
-            "gio_quet_dau", "gio_quet_cuoi", "tong_gio_hien_dien",
+            "shift_date", "ca_lam_viec", "user_id", "user_name", "vi_tri", "nhom_viec_chinh",
+            "gio_quet_dau", "gio_quet_cuoi", "tong_gio_hien_dien", "gio_chuan", "gio_ot",
             "phut_vao_viec_tre", "phut_nghi_som",
             "tong_so_chuyen_xe", "tong_so_pallet", "nang_suat_pallet_gio",
+            "kpi_muc_tieu_pl_gio", "ty_le_dat_kpi_pct", "danh_gia_kpi",
             "tb_pallet_moi_chuyen", "chuyen_cho_4_pallet", "chuyen_quet_don_tren_4_pl",
             "tg_chay_co_tai_tb_sec", "so_lan_nghi_tren_15p", "tong_phut_nghi_tren_15p"
-        ] # "work_position"
-        rpt_staff = rpt_staff[cols_staff].sort_values(["shift_date", "ca_lam_viec", "tong_so_pallet"], ascending=[True, True, False]).reset_index(drop=True)
+        ]
+        rpt_staff = rpt_staff[cols_staff].sort_values(
+            ["shift_date", "vi_tri", "ty_le_dat_kpi_pct"], ascending=[True, True, False]
+        ).reset_index(drop=True)
 
-        # 3. Overtime, hiệu suất
-        # --- BỔ SUNG TÍNH GIỜ CHUẨN & GIỜ TĂNG CA (OT) CHO TỪNG NHÂN VIÊN ---
-        # Quy ước: Thời gian hiện diện vượt quá 8 tiếng (tính cả 30p nghỉ giữa ca) được tính là giờ OT
-        rpt_staff["gio_ot"] = np.maximum(0, rpt_staff["tong_gio_hien_dien"] - 8).round(2)
-        rpt_staff["gio_chuan"] = (rpt_staff["tong_gio_hien_dien"] - rpt_staff["gio_ot"]).round(2)
-        rpt_staff["co_tang_ca"] = rpt_staff["gio_ot"] > 0.5  # Cờ đánh dấu nhân viên có làm OT trong ngày
+        # Tách riêng 2 bảng KPI Nhân viên: Đội Xe nâng vs Đội Tally / Văn phòng
+        is_forklift = rpt_staff["vi_tri"].isin(self.FORKLIFT_GROUP)
+        rpt_staff_forklift = rpt_staff[is_forklift].reset_index(drop=True)
+        rpt_staff_tally_office = rpt_staff[~is_forklift].reset_index(drop=True)
 
-        # --- BẢNG 8: PHÂN TÍCH SO SÁNH SẢN LƯỢNG - NHÂN LỰC - GIỜ CÔNG & OT THEO NGÀY ---
+        # 3. Tạo bảng tổng hợp theo Vị trí làm việc (Tính trước khi chấm định mức cho nó)
+        rpt_position_summary = (
+            rpt_staff.groupby(["shift_date", "vi_tri"], as_index=False)
+            .agg(
+                so_nhan_su=("user_id", "nunique"),
+                tong_chuyen_quet=("tong_so_chuyen_xe", "sum"),
+                tong_pallet=("tong_so_pallet", "sum"),
+                tong_gio_cong=("tong_gio_hien_dien", "sum"),
+                tong_gio_ot=("gio_ot", "sum"),
+                tong_phut_chet_15p=("tong_phut_nghi_tren_15p", "sum")
+            )
+        )
+        rpt_position_summary["tb_pallet_moi_luot"] = np.where(
+            rpt_position_summary["tong_chuyen_quet"] > 0,
+            (rpt_position_summary["tong_pallet"] / rpt_position_summary["tong_chuyen_quet"]).round(2),
+            0.0
+        )
+        rpt_position_summary["nang_suat_thuc_te_pl_gio"] = np.where(
+            rpt_position_summary["tong_gio_cong"] > 0,
+            (rpt_position_summary["tong_pallet"] / rpt_position_summary["tong_gio_cong"]).round(1),
+            0.0
+        )
+        rpt_position_summary["kpi_muc_tieu_pl_gio"] = rpt_position_summary["vi_tri"].map(self.POSITION_KPI_TARGETS).fillna(20.0)
+        rpt_position_summary["danh_gia_kpi"] = np.where(
+            rpt_position_summary["nang_suat_thuc_te_pl_gio"] >= rpt_position_summary["kpi_muc_tieu_pl_gio"],
+            "✅ Đạt định mức",
+            "⚠️ Chưa đạt"
+        )
+        rpt_position_summary = rpt_position_summary.round({
+            "tong_gio_cong": 1, "tong_gio_ot": 1, "tong_phut_chet_15p": 1
+        }).sort_values(["shift_date", "tong_pallet"], ascending=[True, False]).reset_index(drop=True)
+
+        # 4. Phân tích OT & Hiệu suất nhân lực theo ngày
+        rpt_staff_temp = rpt_staff.assign(
+            co_tang_ca=rpt_staff["gio_ot"] > 0.5,
+            tong_tre_som=rpt_staff["phut_vao_viec_tre"] + rpt_staff["phut_nghi_som"]
+        )
         rpt_daily_efficiency = (
-            rpt_staff.groupby("shift_date", as_index=False)
+            rpt_staff_temp.groupby("shift_date", as_index=False)
             .agg(
                 tong_nhan_su=("user_id", "nunique"),
                 nhan_su_tang_ca=("co_tang_ca", "sum"),
@@ -480,11 +549,9 @@ class TransactionModel:
                 tong_gio_ot=("gio_ot", "sum"),
                 tb_pallet_moi_chuyen=("tb_pallet_moi_chuyen", "mean"),
                 tong_phut_loss_15p=("tong_phut_nghi_tren_15p", "sum"),
-                tong_phut_tre_som=("phut_vao_viec_tre", lambda x: (x + rpt_staff.loc[x.index, "phut_nghi_som"]).sum())
+                tong_phut_tre_som=("tong_tre_som", "sum")
             )
         )
-
-        # Tính các chỉ số hiệu quả sử dụng nhân lực & tỷ trọng OT
         rpt_daily_efficiency["ty_le_ot_pct"] = np.where(
             rpt_daily_efficiency["tong_gio_cong"] > 0,
             (rpt_daily_efficiency["tong_gio_ot"] / rpt_daily_efficiency["tong_gio_cong"] * 100).round(1),
@@ -495,7 +562,6 @@ class TransactionModel:
             (rpt_daily_efficiency["tong_pallet"] / rpt_daily_efficiency["tong_gio_cong"]).round(1),
             0.0
         )
-        # Chỉ số Man-hours per 100 Pallets (Cần bao nhiêu giờ công để xử lý 100 pallet -> càng cao càng kém hiệu quả)
         rpt_daily_efficiency["gio_cong_tren_100_pl"] = np.where(
             rpt_daily_efficiency["tong_pallet"] > 0,
             (rpt_daily_efficiency["tong_gio_cong"] / rpt_daily_efficiency["tong_pallet"] * 100).round(2),
@@ -504,10 +570,9 @@ class TransactionModel:
         rpt_daily_efficiency = rpt_daily_efficiency.round({
             "tong_gio_cong": 1, "tong_gio_chuan": 1, "tong_gio_ot": 1,
             "tb_pallet_moi_chuyen": 2, "tong_phut_loss_15p": 1, "tong_phut_tre_som": 1
-        }).sort_values("shift_date")
+        }).sort_values("shift_date").reset_index(drop=True)
 
-
-        # 4. Tổng hợp theo Ca làm việc
+        # 5. Tổng hợp theo Ca làm việc
         rpt_shift_summary = (
             rpt_staff.groupby(["shift_date", "ca_lam_viec"], as_index=False)
             .agg(
@@ -523,14 +588,14 @@ class TransactionModel:
             .round({"nang_suat_tb_pallet_gio": 1, "tb_pallet_moi_chuyen": 2, "tb_phut_vao_tre": 1, "tb_phut_nghi_som": 1})
         )
 
-        # 5. Nhịp độ theo giờ
+        # 6. Nhịp độ theo giờ
         rpt_hourly = (
             df.pivot_table(index="hour", columns="task_group", values="lpn", aggfunc="nunique", fill_value=0)
             .assign(tong_pallet_xu_ly=lambda x: x.sum(axis=1))
             .reset_index()
         )
 
-        # 6. Luồng khu vực
+        # 7. Luồng khu vực
         rpt_area_flow = (
             df_trips.groupby(["task_group", "src_area", "dest_area"], as_index=False)
             .agg(
@@ -544,7 +609,7 @@ class TransactionModel:
             .reset_index(drop=True)
         )
 
-        # 7. Hàng lỗi PROBLEM
+        # 8. Hàng lỗi PROBLEM
         rpt_problem = (
             df[df["real_dest_loc"] == "PROBLEM"]
             .groupby(["shift_date", "user_id", "user_name", "item"], as_index=False)
@@ -553,7 +618,7 @@ class TransactionModel:
             .reset_index(drop=True)
         )
 
-        # 8. Chi tiết chuyến xe
+        # 9. Chi tiết chuyến xe & Transaction Detail rút gọn
         df_trips = df_trips.merge(rpt_staff[["shift_date", "user_id", "ca_lam_viec"]], on=["shift_date", "user_id"], how="left")
         cols_detail = [
             "shift_date", "ca_lam_viec", "user_id", "user_name", "task_group", "trip_id",
@@ -563,15 +628,13 @@ class TransactionModel:
             "tg_chay_co_tai_sec", "gap_giua_2_chuyen_sec", "nghi_ngo_quet_don", "nghi_tren_15p"
         ]
 
-        # 9. Gắn thêm tên ca vào bảng chi tiết từng giao dịch (Transaction Detail). CHỈ LẤY CÁC CỘT CẦN THIẾT cho bảng Transaction Detail
         cols_trans_detail = [
             "shift_date", "ca_lam_viec", "user_id", "user_name",
             "pickup_time", "deposit_time", "duration_sec",
             "lpn", "item", "quantity", "uom",
-            "real_src_loc",  "real_dest_loc",
+            "real_src_loc", "real_dest_loc",
             "task_group", "activity", "operation"
-        ] # "real_src_area", "real_dest_area"
-
+        ]
         df_trans_detail = (
             df.merge(
                 rpt_staff[["shift_date", "user_id", "ca_lam_viec"]],
@@ -583,13 +646,17 @@ class TransactionModel:
         return {
             "1_Tong_Hop_Theo_Ca": rpt_shift_summary,
             "2_KPI_Nhan_Vien": rpt_staff,
+            "2A_KPI_Doi_Xe_Nang": rpt_staff_forklift,
+            "2B_KPI_Tally_Van_Phong": rpt_staff_tally_office,
             "3_Nhip_Do_Theo_Gio": rpt_hourly,
             "4_Luong_Khu_Vuc": rpt_area_flow,
             "5_Hang_Loi_Problem": rpt_problem,
             "6_Chi_Tiet_Chuyen_Xe": df_trips[cols_detail],
-            "7_Chi_Tiet_Giao_Dich": df_trans_detail,  # <--- Dữ liệu Transaction Detail đầy đủ từng dòng
-            "8_Phan_Tich_OT_Hieu_Suat": rpt_daily_efficiency
+            "7_Chi_Tiet_Giao_Dich": df_trans_detail,
+            "8_Phan_Tich_OT_Hieu_Suat": rpt_daily_efficiency,
+            "9_Tong_Hop_Theo_Vi_Tri": rpt_position_summary,
         }
+
 
     def export_reports_to_excel_bytes(self, reports_dict: dict[str, pd.DataFrame]) -> bytes:
         """Xuất từ điển 6 báo cáo ra luồng bytes Excel để tải trực tiếp trên Streamlit."""

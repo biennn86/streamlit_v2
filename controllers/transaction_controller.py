@@ -12,6 +12,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 class TransactionController(BaseStateController):
+    FORKLIFT_POSITIONS = {"Reach Truck", "Longfork", "Forklift"}
     def __init__(self, transaction_model: TransactionModel):
         super().__init__()
         self.transaction_model = transaction_model
@@ -38,6 +39,7 @@ class TransactionController(BaseStateController):
     def get_warehouse_staff_data(self) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Trả về (Danh mục nhân sự kho đã lưu, Danh sách user mới trong file CSV chưa có trong danh mục)."""
         df_saved = self.transaction_model.load_warehouse_staff()
+        
         df_imported = self.state.get("imported_users", pd.DataFrame(columns=["user_id", "user_name"]))
 
         if df_imported is None or df_imported.empty:
@@ -129,86 +131,170 @@ class TransactionController(BaseStateController):
             return False, result.error_message
 
     def get_filter_options(self) -> tuple[list, list]:
-        """Lấy danh sách ngày và danh sách nhân viên duy nhất từ df_pallet_moves."""
-        """Lấy danh sách ngày ca và nhân sự cho bộ lọc."""
+        """Trả về (Danh sách ngày, Danh sách nhân viên, Danh sách vị trí làm việc)."""
         df = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
         if df is None or df.empty or "shift_date" not in df.columns:
-            return [], []
+            return [], [], []
 
-        # Chuyển shift_date (chuỗi 'YYYY-MM-DD') sang kiểu date để tương thích st.date_input
         dates = sorted(pd.to_datetime(df["shift_date"]).dt.date.unique().tolist())
-        # Tạo nhãn hiển thị dạng "BID014 - TRANG, VU VAN" cho dễ tìm
         users_df = df[["user_id", "user_name"]].dropna().drop_duplicates()
         user_options = sorted((users_df["user_id"] + " - " + users_df["user_name"]).tolist())
-        return dates, user_options
+        
+        pos_options = sorted(df["work_position"].dropna().unique().tolist()) if "work_position" in df.columns else []
+        return dates, user_options, pos_options
 
-    def _filter_direct_moves(self, date_range: tuple = None, selected_users: list = None) -> pd.DataFrame:
+    def _filter_direct_moves(self, date_range: tuple = None, selected_users: list = None, selected_positions: list = None) -> pd.DataFrame:
         """Hàm phụ trợ lọc lọc bảng dữ liệu sạch df_direct_moves theo ngày và nhân viên."""
-        df_moves = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
-        if df_moves is None or df_moves.empty:
+
+        df = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
+
+        if df is None or df.empty:
             return pd.DataFrame()
 
-        df_filtered = df_moves
+        df_filtered = df
 
         # Lọc theo khoảng ngày (start_date, end_date)
         if date_range and len(date_range) == 2:
-            start_str = str(date_range[0])
-            end_str = str(date_range[1])
+            start_str, end_str = str(date_range[0]), str(date_range[1])
             df_filtered = df_filtered[
-                (df_filtered["shift_date"] >= start_str) &
-                (df_filtered["shift_date"] <= end_str)
+                (df_filtered["shift_date"] >= start_str) & (df_filtered["shift_date"] <= end_str)
             ]
 
-        # Lọc theo danh sách nhân viên đã chọn (tách lấy mã user đứng trước dấu " - ")
+        if selected_positions and "work_position" in df_filtered.columns:
+            df_filtered = df_filtered[df_filtered["work_position"].isin(selected_positions)]
+
         if selected_users:
             user_codes = [u.split(" - ")[0] for u in selected_users]
             df_filtered = df_filtered[df_filtered["user_id"].isin(user_codes)]
 
         return df_filtered
 
+    # def get_filtered_wms_reports(
+    #     self, 
+    #     date_range: tuple = None, 
+    #     selected_users: list = None,
+    #     selected_positions: list = None
+    # ) -> tuple[bool, dict[str, pd.DataFrame], dict, str]:
+        
+    #     """Trả về bộ 6 báo cáo và 4 chỉ số tổng quan khớp với bộ lọc hiện tại."""
+    #     # ransactionController lại gọi hàm build_full_wms_reports(df_filtered) để gom nhóm chuyến xe (df_trips) và
+    #     # tính lại 11 bảng từ con số 0 trên hàng trăm nghìn dòng giao dịch gốc (df_direct_moves), thay vì lọc trực tiếp trên các bảng báo cáo đã tính sẵn
+    #     df_raw_clean = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
+
+    #     if df_raw_clean is None or df_raw_clean.empty:
+    #         return False, {}, {}, "Chưa có dữ liệu giao dịch. Vui lòng tải lên file CSV trước."
+
+    #     # Kiểm tra xem người dùng có đang lọc thu hẹp dữ liệu không
+    #     dates, _, _ = self.get_filter_options()
+    #     is_full_range = not date_range or (len(date_range) == 2 and date_range[0] == min(dates) and date_range[1] == max(dates))
+        
+    #     if is_full_range and not selected_users and not selected_positions and "full_wms_reports" in self.state:
+    #         reports = self.state["full_wms_reports"]
+    #     else:
+    #         df_filtered = self._filter_direct_moves(date_range, selected_users, selected_positions)
+    #         if df_filtered.empty:
+    #             return False, {}, {}, "Không có dữ liệu phù hợp với điều kiện lọc hiện tại."
+    #         reports = self.transaction_model.build_full_wms_reports(df_filtered)
+
+    #     rpt_staff = reports.get("2_KPI_Nhan_Vien", pd.DataFrame())
+    #     if rpt_staff.empty:
+    #         summary = {"total_trips": 0, "total_pallets": 0, "forklift_pl_hr": 0.0, "tally_pl_hr": 0.0, "active_users": 0}
+    #     else:
+    #         # Tách riêng tính năng suất Xe nâng vs Tally để không bị nhiễu
+    #         df_fl = rpt_staff[rpt_staff["vi_tri"].isin(self.FORKLIFT_POSITIONS)]
+    #         fl_hr = float(df_fl["tong_gio_hien_dien"].sum())
+    #         forklift_pl_hr = round(df_fl["tong_so_pallet"].sum() / fl_hr, 1) if fl_hr > 0 else 0.0
+
+    #         df_tally = rpt_staff[rpt_staff["vi_tri"].str.startswith("Tally", na=False)]
+    #         tl_hr = float(df_tally["tong_gio_hien_dien"].sum())
+    #         tally_pl_hr = round(df_tally["tong_so_pallet"].sum() / tl_hr, 1) if tl_hr > 0 else 0.0
+
+    #         summary = {
+    #             "total_trips": int(rpt_staff["tong_so_chuyen_xe"].sum()),
+    #             "total_pallets": int(rpt_staff["tong_so_pallet"].sum()),
+    #             "forklift_pl_hr": forklift_pl_hr,
+    #             "tally_pl_hr": tally_pl_hr,
+    #             "active_users": int(rpt_staff["user_id"].nunique())
+    #         }
+
+    #     return True, reports, summary, "Tải báo cáo thành công."
+
     def get_filtered_wms_reports(
         self, 
         date_range: tuple = None, 
-        selected_users: list = None
+        selected_users: list = None,
+        selected_positions: list = None
     ) -> tuple[bool, dict[str, pd.DataFrame], dict, str]:
         
-        """Trả về bộ 6 báo cáo và 4 chỉ số tổng quan khớp với bộ lọc hiện tại."""
         df_raw_clean = self.state.get(AppConfig.StateKeys.DF_DITECT_MOVES_TRANS_PRIME, pd.DataFrame())
         if df_raw_clean is None or df_raw_clean.empty:
             return False, {}, {}, "Chưa có dữ liệu giao dịch. Vui lòng tải lên file CSV trước."
 
-        # Kiểm tra xem người dùng có đang lọc thu hẹp dữ liệu không
-        dates, _ = self.get_filter_options()
-        is_full_range = (
-            not date_range or 
-            (len(date_range) == 2 and date_range[0] == min(dates) and date_range[1] == max(dates))
-        )
-        is_all_users = not selected_users
+        # 1. Luôn dùng bộ báo cáo đã cache sẵn từ lúc Import (tốc độ 0 giây)
+        base_reports = self.state.get("full_wms_reports")
+        if not base_reports:
+            base_reports = self.transaction_model.build_full_wms_reports(df_raw_clean)
+            self.state["full_wms_reports"] = base_reports
 
-        # Nếu đang chọn toàn bộ dữ liệu -> Lấy ngay kết quả đã cache sẵn lúc Import (0 giây)
-        if is_full_range and is_all_users and "full_wms_reports" in self.state:
-            reports = self.state["full_wms_reports"]
+        dates, _, _ = self.get_filter_options()
+        is_full_range = not date_range or (len(date_range) == 2 and date_range[0] == min(dates) and date_range[1] == max(dates))
+
+        # Nếu chọn tất cả -> Trả về ngay không cần lọc
+        if is_full_range and not selected_users and not selected_positions:
+            reports = base_reports
         else:
-            df_filtered = self._filter_direct_moves(date_range, selected_users)
-            if df_filtered.empty:
+            # 2. LỌC NHANH TRỰC TIẾP TRÊN BẢNG ĐÃ TÍNH SẴN (Không tính lại từ df_raw_clean!)
+            start_str = str(date_range[0]) if (date_range and len(date_range) == 2) else None
+            end_str = str(date_range[1]) if (date_range and len(date_range) == 2) else None
+            user_codes = [u.split(" - ")[0] for u in selected_users] if selected_users else None
+
+            def quick_filter(df_in: pd.DataFrame, pos_col: str = None) -> pd.DataFrame:
+                if df_in is None or df_in.empty:
+                    return pd.DataFrame()
+                res = df_in
+                if start_str and end_str and "shift_date" in res.columns:
+                    res = res[(res["shift_date"] >= start_str) & (res["shift_date"] <= end_str)]
+                if pos_col and selected_positions and pos_col in res.columns:
+                    res = res[res[pos_col].isin(selected_positions)]
+                if user_codes and "user_id" in res.columns:
+                    res = res[res["user_id"].isin(user_codes)]
+                return res
+
+            rpt_staff_f = quick_filter(base_reports["2_KPI_Nhan_Vien"], pos_col="vi_tri")
+            if rpt_staff_f.empty:
                 return False, {}, {}, "Không có dữ liệu phù hợp với điều kiện lọc hiện tại."
-            reports = self.transaction_model.build_full_wms_reports(df_filtered)
 
-        # Tính 4 chỉ số tổng quan từ bảng 2_KPI_Nhan_Vien
-        rpt_staff = reports.get("2_KPI_Nhan_Vien", pd.DataFrame())
-        if rpt_staff.empty:
-            summary = {"total_trips": 0, "total_pallets": 0, "avg_pallets_hr": 0.0, "active_users": 0}
-        else:
-            total_trips = int(rpt_staff["tong_so_chuyen_xe"].sum())
-            total_pallets = int(rpt_staff["tong_so_pallet"].sum())
-            total_hours = float(rpt_staff["tong_gio_hien_dien"].sum())
-            avg_pallets_hr = round(total_pallets / total_hours, 1) if total_hours > 0 else 0.0
-            summary = {
-                "total_trips": total_trips,
-                "total_pallets": total_pallets,
-                "avg_pallets_hr": avg_pallets_hr,
-                "active_users": int(rpt_staff["user_id"].nunique())
+            reports = {
+                "1_Tong_Hop_Theo_Ca": quick_filter(base_reports["1_Tong_Hop_Theo_Ca"]),
+                "2_KPI_Nhan_Vien": rpt_staff_f,
+                "2A_KPI_Doi_Xe_Nang": quick_filter(base_reports["2A_KPI_Doi_Xe_Nang"], pos_col="vi_tri"),
+                "2B_KPI_Tally_Van_Phong": quick_filter(base_reports["2B_KPI_Tally_Van_Phong"], pos_col="vi_tri"),
+                "3_Nhip_Do_Theo_Gio": base_reports["3_Nhip_Do_Theo_Gio"],
+                "4_Luong_Khu_Vuc": base_reports["4_Luong_Khu_Vuc"],
+                "5_Hang_Loi_Problem": quick_filter(base_reports["5_Hang_Loi_Problem"]),
+                "6_Chi_Tiet_Chuyen_Xe": quick_filter(base_reports["6_Chi_Tiet_Chuyen_Xe"]),
+                "7_Chi_Tiet_Giao_Dich": quick_filter(base_reports["7_Chi_Tiet_Giao_Dich"]),
+                "8_Phan_Tich_OT_Hieu_Suat": quick_filter(base_reports["8_Phan_Tich_OT_Hieu_Suat"]),
+                "9_Tong_Hop_Theo_Vi_Tri": quick_filter(base_reports["9_Tong_Hop_Theo_Vi_Tri"], pos_col="vi_tri"),
             }
+
+        # 3. Tính nhanh 5 thẻ metric từ bảng rpt_staff đã lọc
+        rpt_staff = reports["2_KPI_Nhan_Vien"]
+        df_fl = rpt_staff[rpt_staff["vi_tri"].isin(self.FORKLIFT_POSITIONS)] if "vi_tri" in rpt_staff.columns else pd.DataFrame()
+        fl_hr = float(df_fl["tong_gio_hien_dien"].sum()) if not df_fl.empty else 0.0
+        forklift_pl_hr = round(df_fl["tong_so_pallet"].sum() / fl_hr, 1) if fl_hr > 0 else 0.0
+
+        df_tally = rpt_staff[rpt_staff["vi_tri"].str.startswith("Tally", na=False)] if "vi_tri" in rpt_staff.columns else pd.DataFrame()
+        tl_hr = float(df_tally["tong_gio_hien_dien"].sum()) if not df_tally.empty else 0.0
+        tally_pl_hr = round(df_tally["tong_so_pallet"].sum() / tl_hr, 1) if tl_hr > 0 else 0.0
+
+        summary = {
+            "total_trips": int(rpt_staff["tong_so_chuyen_xe"].sum()),
+            "total_pallets": int(rpt_staff["tong_so_pallet"].sum()),
+            "forklift_pl_hr": forklift_pl_hr,
+            "tally_pl_hr": tally_pl_hr,
+            "active_users": int(rpt_staff["user_id"].nunique())
+        }
 
         return True, reports, summary, "Tải báo cáo thành công."
 

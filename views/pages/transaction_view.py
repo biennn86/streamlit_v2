@@ -46,20 +46,27 @@ class TransactionView(BaseStreamlitView):
             self.transaction_controller.state["show_transaction_report"] = True
 
         if self.transaction_controller.state.get("show_transaction_report", False):
-            dates, user_options = self.transaction_controller.get_filter_options()
+            dates, user_options, pos_options = self.transaction_controller.get_filter_options()
             if not dates:
                 self.show_error(message="Chưa có dữ liệu giao dịch. Vui lòng tải lên file CSV trước.")
                 return
 
-            # 1. THANH BỘ LỌC TƯƠNG TÁC
+            # 1. THANH BỘ LỌC 3 CỘT (Ngày ca - Vị trí làm việc - Nhân viên)
             with st.container(border=StatusBorder.BORDER.value):
-                col_date, col_user = st.columns([1, 2])
+                col_date, col_pos, col_user = st.columns([1, 1.2, 1.8])
                 with col_date:
                     date_range = st.date_input(
-                        "Chọn khoảng ngày ca (Shift Date):",
+                        "Khoảng ngày ca:",
                         value=(min(dates), max(dates)),
                         min_value=min(dates),
                         max_value=max(dates)
+                    )
+                with col_pos:
+                    selected_positions = st.multiselect(
+                        "Lọc theo Vị trí làm việc:",
+                        options=pos_options,
+                        default=[],
+                        placeholder="Tất cả vị trí"
                     )
                 with col_user:
                     selected_users = st.multiselect(
@@ -69,18 +76,20 @@ class TransactionView(BaseStreamlitView):
                         placeholder="Tất cả nhân viên"
                     )
 
-                self.transaction_controller.state["selected_date_range"] = date_range
-                self.transaction_controller.state["selected_users"] = selected_users
+            self.transaction_controller.state["selected_date_range"] = date_range
+            self.transaction_controller.state["selected_users"] = selected_users
+            self.transaction_controller.state["selected_positions"] = selected_positions
 
-            # Lấy dữ liệu 6 báo cáo & chỉ số tổng quan
             is_valid, reports, summary, msg = self.transaction_controller.get_filtered_wms_reports(
                 date_range=date_range,
-                selected_users=selected_users
+                selected_users=selected_users,
+                selected_positions=selected_positions
             )
-
             if not is_valid:
                 self.show_error(message=msg)
                 return
+
+            
 
             # 2. THẺ CHỈ SỐ TỔNG QUAN (KPI CARDS)
             #--- CSS TẠO MÀU & KHUNG VIỀN CHO THẺ METRIC ---
@@ -125,24 +134,27 @@ class TransactionView(BaseStreamlitView):
                 }
                 </style>
                 """, unsafe_allow_html=True)
-            col_m1, col_m2, col_m3, col_m4 = st.columns([1, 1, 1, 1])
-            col_m1.metric("Tổng số chuyến xe", f"{summary['total_trips']:,}", border=True)
-            col_m2.metric("Tổng số Pallet", f"{summary['total_pallets']:,}", border=True)
-            col_m3.metric("Năng suất TB", f"{summary['avg_pallets_hr']} PL/giờ", border=True)
-            col_m4.metric("Nhân sự tham gia", f"{summary['active_users']} người", border=True)
+            # 2. HÀNG 5 THẺ CHỈ SỐ (Tách riêng Năng suất Xe nâng vs Tally)
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("Tổng chuyến/lượt quét", f"{summary['total_trips']:,}", border=True)
+            m2.metric("Tổng số Pallet", f"{summary['total_pallets']:,}", border=True)
+            m3.metric("Năng suất Xe nâng", f"{summary['forklift_pl_hr']} PL/h", border=True, help="Chỉ tính nhóm Reach Truck, Longfork, Forklift")
+            m4.metric("Tốc độ Tally", f"{summary['tally_pl_hr']} PL/h", border=True, help="Nhóm Tally Inbound & Tally Outbound")
+            m5.metric("Nhân sự tham gia", f"{summary['active_users']} người", border=True)
 
             # 3. KHU VỰC 6 TAB BÁO CÁO
             col_cfg = TransactionCharts.get_column_configs()
-            tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+            tab1, tab_pos, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
                 "📊 1. Tổng hợp theo Ca",
-                "👷 2. KPI Nhân viên",
-                "⏰ 3. Nhịp độ theo Giờ",
-                "🔄 4. Luồng Khu vực",
-                "⚠️ 5. Hàng lỗi (Problem)",
-                "🚛 6. Chi tiết Chuyến xe",
-                "🔍 7. Transaction Detail",
-                "⚖️ 8. Phân tích OT & Hiệu suất",
-                "👷‍♂️ 9. Danh mục Nhân sự Kho"
+                "🏷️ 2. Tổng hợp theo Vị trí",
+                "👷 3. KPI Nhân viên",
+                "⏰ 4. Nhịp độ theo Giờ",
+                "🔄 5. Luồng Khu vực",
+                "⚠️ 6. Hàng lỗi (Problem)",
+                "🚛 7. Chi tiết Chuyến xe",
+                "🔍 8. Transaction Detail",
+                "⚖️ 9. Phân tích OT & Hiệu suất",
+                "👷‍♂️ 10. Danh mục Nhân sự Kho"
             ])
 
             with tab1:
@@ -152,21 +164,54 @@ class TransactionView(BaseStreamlitView):
                 )
                 st.divider()
                 st.dataframe(reports["1_Tong_Hop_Theo_Ca"], column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
-            with tab2:
-                col_chart1, col_chart2 = st.columns(2)
-                with col_chart1:
-                    st.plotly_chart(
-                        TransactionCharts.plot_top_staff(reports["2_KPI_Nhan_Vien"]),
-                        use_container_width=True
-                    )
-                with col_chart2:
-                    fig_disc = TransactionCharts.plot_staff_discipline(reports["2_KPI_Nhan_Vien"])
-                    if fig_disc.data:
-                        st.plotly_chart(fig_disc, use_container_width=True)
-                    else:
-                        st.info("Không ghi nhận nhân sự nào đi trễ, về sớm hoặc nghỉ chết >15 phút trong kỳ này.")
+            
+            with tab_pos:
+                df_pos = reports.get("9_Tong_Hop_Theo_Vi_Tri", pd.DataFrame())
+                st.plotly_chart(
+                    TransactionCharts.plot_position_performance(df_pos),
+                    use_container_width=True
+                )
                 st.divider()
-                st.dataframe(reports["2_KPI_Nhan_Vien"], column_config=col_cfg, hide_index=True, height=450, use_container_width=True)
+                st.dataframe(df_pos, column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
+
+            with tab2: # (Tab KPI Nhân viên)
+                # --- PHẦN 1: ĐỘI VẬN HÀNH XE NÂNG ---
+                st.subheader("🚜 1. Đội Vận Hành Xe Nâng (Reach Truck, Longfork, Forklift)")
+                df_fl = reports.get("2A_KPI_Doi_Xe_Nang", pd.DataFrame())
+                if df_fl.empty:
+                    st.info("Không có dữ liệu đội Xe nâng trong bộ lọc hiện tại.")
+                else:
+                    col_fl1, col_fl2 = st.columns(2)
+                    with col_fl1:
+                        st.plotly_chart(TransactionCharts.plot_top_staff(df_fl), key="chart_fl_top", use_container_width=True)
+                    with col_fl2:
+                        fig_disc_fl = TransactionCharts.plot_staff_discipline(df_fl)
+                        if fig_disc_fl.data:
+                            st.plotly_chart(fig_disc_fl, key="chart_fl_disc", use_container_width=True)
+                        else:
+                            st.info("Đội Xe nâng không ghi nhận đi trễ, về sớm hoặc loss >15p.")
+                    st.divider()
+                    st.dataframe(df_fl, column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
+
+                st.divider()
+
+                # --- PHẦN 2: ĐỘI KIỂM ĐẾM & VĂN PHÒNG ---
+                st.subheader("📋 2. Đội Kiểm Đếm & Hệ Thống (Tally Inbound/Outbound, Data, Leader)")
+                df_tally = reports.get("2B_KPI_Tally_Van_Phong", pd.DataFrame())
+                if df_tally.empty:
+                    st.info("Không có dữ liệu đội Tally / Văn phòng trong bộ lọc hiện tại.")
+                else:
+                    col_tl1, col_tl2 = st.columns(2)
+                    with col_tl1:
+                        st.plotly_chart(TransactionCharts.plot_top_staff(df_tally), key="chart_tl_top", use_container_width=True)
+                    with col_tl2:
+                        fig_disc_tl = TransactionCharts.plot_staff_discipline(df_tally)
+                        if fig_disc_tl.data:
+                            st.plotly_chart(fig_disc_tl, key="chart_tl_disc", use_container_width=True)
+                        else:
+                            st.info("Đội Tally / Văn phòng không ghi nhận đi trễ, về sớm hoặc loss >15p.")
+                    st.divider()
+                    st.dataframe(df_tally, column_config=col_cfg, hide_index=True, height=350, use_container_width=True)
             with tab3:
                 st.plotly_chart(
                     TransactionCharts.plot_hourly_workload(reports["3_Nhip_Do_Theo_Gio"]),
