@@ -65,6 +65,9 @@ def main():
 if __name__ == "__main__":
     main()
     #======================
+    # version python: 3.11
+    # version streamlit: 1.42.0
+    # https://share.streamlit.io/
     #Truy cập vào biến môi trường
     #.\env\Scripts\activate
     #======================

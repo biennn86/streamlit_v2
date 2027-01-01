@@ -30,11 +30,11 @@ def import_trans_prime_csv():
     # Tạo key động cho lần import hiện tại
     current_uploader_key = f"file_uploader_trans_{AppManager().state.get(AppConfig.StateKeys.UPLOAD_ID_TRANS_PRIME)}"
     with st.sidebar:
-        with st.expander('Import File Inventory'):
-            st.file_uploader('Choose File Inventory Prime CSV',
+        with st.expander('Import File Transaction'):
+            st.file_uploader('Choose File Transaction Prime CSV',
                                 accept_multiple_files=True,
                                 key=current_uploader_key,
-                                type=["csv", "xlsx", "xlsm"],
+                                type=["csv"],
                                 on_change=handle_new_import_trans_prime)
     if AppManager().state.get(AppConfig.StateKeys.CURRENT_FILE_TRANS_PRIME, []):
         files_to_process = AppManager().state.get(AppConfig.StateKeys.CURRENT_FILE_TRANS_PRIME, [])
