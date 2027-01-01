@@ -214,7 +214,7 @@ class TransactionModel:
             "identify", "identify_against_work_order",
             "identify_w/o_order", "logical_movement",
             "wqso_change_assigned_user", "wqso_change_priority",
-            "reverse_receipt"
+            "reverse_receipt", "engagement_process_change", "work_suspended"
         })
         df_clean = df[~is_system_user & ~df["activity"].isin(exclude_activities)].copy()
         del df
