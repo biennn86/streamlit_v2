@@ -287,6 +287,16 @@ class TransactionView(BaseStreamlitView):
                             value=f"{row_b['tb_pallet_moi_chuyen']:.2f} PL",
                             delta=f"{row_b['tb_pallet_moi_chuyen'] - row_a['tb_pallet_moi_chuyen']:+.2f} PL"
                         )
+                        # 3. Bảng/Khung chẩn đoán nguyên nhân tự động
+                        analysis = self.transaction_controller.analyze_daily_variance(row_a, row_b)
+                        insight_md = f"**{analysis['headline']}**\n\n" + "\n".join([f"- {r}" for r in analysis["reasons"]])
+
+                        if analysis["status"] == "warning":
+                            st.warning(insight_md)
+                        elif analysis["status"] == "success":
+                            st.success(insight_md)
+                        else:
+                            st.info(insight_md)
 
                     st.dataframe(df_eff, column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
 

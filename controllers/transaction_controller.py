@@ -137,6 +137,66 @@ class TransactionController(BaseStateController):
             return b""
         return self.transaction_model.export_reports_to_excel_bytes(reports_dict)
 
+    # Hàm phân tích tự động (Rule-based Insight) đối chiếu 4 yếu tố cốt lõi: Biến động sản lượng, Hệ số ghép pallet/chuyến, Thời gian chết (>15p) và Cơ cấu nhân sự / Giờ OT
+    def analyze_daily_variance(self, row_a: pd.Series, row_b: pd.Series) -> dict:
+        """Tự động phân tích nguyên nhân chênh lệch giờ công & OT giữa Ngày A và Ngày B."""
+        day_a, day_b = row_a["shift_date"], row_b["shift_date"]
+        
+        vol_a, vol_b = row_a["tong_pallet"], row_b["tong_pallet"]
+        pct_vol = ((vol_b - vol_a) / vol_a * 100) if vol_a > 0 else 0
+
+        staff_diff = int(row_b["tong_nhan_su"] - row_a["tong_nhan_su"])
+        hours_diff = row_b["tong_gio_cong"] - row_a["tong_gio_cong"]
+        ot_diff = row_b["tong_gio_ot"] - row_a["tong_gio_ot"]
+        eff_diff = row_b["gio_cong_tren_100_pl"] - row_a["gio_cong_tren_100_pl"]
+        
+        # Các chỉ số nguyên nhân
+        pl_per_trip_diff = row_b["tb_pallet_moi_chuyen"] - row_a["tb_pallet_moi_chuyen"]
+        dead_time_diff = row_b["tong_phut_loss_15p"] - row_a["tong_phut_loss_15p"]
+        late_early_diff = row_b["tong_phut_tre_som"] - row_a["tong_phut_tre_som"]
+
+        reasons = []
+
+        # 1. Đánh giá tổng quan hiệu quả sử dụng giờ công
+        if eff_diff > 0.2:
+            status = "warning"
+            headline = f"⚠️ Hiệu suất giảm: Ngày {day_b} tốn nhiều hơn {eff_diff:+.2f} giờ công để xử lý mỗi 100 Pallet (OT thay đổi {ot_diff:+.1f}h)."
+        elif eff_diff < -0.2:
+            status = "success"
+            headline = f"✅ Hiệu suất cải thiện: Ngày {day_b} tiết kiệm được {abs(eff_diff):.2f} giờ công cho mỗi 100 Pallet."
+        else:
+            status = "info"
+            headline = f"ℹ️ Hiệu suất ổn định: Định mức giờ công/100 Pallet giữa {day_b} và {day_a} tương đương nhau ({eff_diff:+.2f}h)."
+
+        # 2. Bóc tách từng nguyên nhân cụ thể
+        if abs(pct_vol) <= 10 and (ot_diff > 2 or hours_diff > 4):
+            reasons.append(f"**Cùng mức sản lượng ({pct_vol:+.1f}%) nhưng tốn thêm nguồn lực**: Tổng giờ công tăng **{hours_diff:+.1f}h** (trong đó OT tăng **{ot_diff:+.1f}h**).")
+        elif pct_vol > 10:
+            reasons.append(f"**Sản lượng tăng mạnh ({pct_vol:+.1f}%, {int(vol_b - vol_a):+,} PL)**: Kéo theo nhu cầu huy động thêm **{staff_diff:+d} nhân sự** và **{ot_diff:+.1f}h OT**.")
+
+        if pl_per_trip_diff <= -0.15:
+            reasons.append(f"**Giảm khả năng ghép chuyến**: Trung bình mỗi chuyến xe chỉ chở **{row_b['tb_pallet_moi_chuyen']:.2f} PL** (giảm **{abs(pl_per_trip_diff):.2f} PL/chuyến** so với {day_a}), khiến xe phải chạy nhiều chuyến hơn.")
+        elif pl_per_trip_diff >= 0.15:
+            reasons.append(f"**Tối ưu ghép chuyến tốt**: Trung bình đạt **{row_b['tb_pallet_moi_chuyen']:.2f} PL/chuyến** (tăng **+{pl_per_trip_diff:.2f} PL/chuyến**), giúp giảm số lượt chạy xe.")
+
+        if dead_time_diff >= 30:
+            reasons.append(f"**Thời gian loss (>15p) tăng vọt**: Tổng thời gian chờ giữa các chuyến tăng **+{dead_time_diff:.0f} phút** (đạt {row_b['tong_phut_loss_15p']:.0f} phút) — dấu hiệu hàng dồn cục bộ đầu/cuối ca phải giải phóng bằng OT.")
+
+        if staff_diff < 0 and ot_diff > 2:
+            reasons.append(f"**Thiếu hụt quân số đầu ca**: Giảm **{abs(staff_diff)} người** so với {day_a}, buộc nhân sự đi làm phải tăng ca (**{ot_diff:+.1f}h OT**) để gánh sản lượng.")
+
+        if late_early_diff >= 30:
+            reasons.append(f"**Kỷ luật giờ giấc giảm**: Tổng thời gian vào trễ / nghỉ sớm tăng **+{late_early_diff:.0f} phút** so với ngày chuẩn.")
+
+        if not reasons:
+            reasons.append("Các chỉ số vận hành (ghép chuyến, thời gian loss, quân số) đều duy trì ở mức cân bằng so với ngày chuẩn.")
+
+        return {
+            "status": status,
+            "headline": headline,
+            "reasons": reasons
+        }
+
 ######################################################################################################################
 # DÙNG CHO VERSION ĐẦU TIÊN CÓ 2 TAB. TRANSACTION VÀ TRANSACTION DETAIL
     def get_kpi_by_user(self, date_range: tuple = None, selected_users: list = None) -> tuple[bool, pd.DataFrame, str]:
