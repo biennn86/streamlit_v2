@@ -348,7 +348,7 @@ class TransactionView(BaseStreamlitView):
                     st.dataframe(df_eff, column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
 
             with tab9:
-                st.subheader("📋 Danh mục Nhân sự Nhà Kho (Lưu trữ Parquet)")
+                st.subheader("📋 Danh mục Nhân sự Nhà Kho") #(Lưu trữ Parquet)
                 st.caption("Tìm theo mã NV để sửa nhanh, tích chọn cột **Xóa?** để loại bỏ nhân viên nghỉ việc, sau đó bấm nút **Lưu** bên dưới.")
 
                 df_saved_staff, df_unmapped_users = self.transaction_controller.get_warehouse_staff_data()
