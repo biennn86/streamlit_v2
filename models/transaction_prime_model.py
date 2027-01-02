@@ -459,6 +459,7 @@ class TransactionModel:
             
             # 1. Phạt nặng hệ số 4.0 nếu đi sớm hơn giờ chuẩn (vd: 7:30 sớm hơn 8:00 của HC2)
             # 2. Nếu đi trễ (vd: 7:30 trễ hơn 6:00 của Ca 1.12), chỉ tính hệ số 1.0
+            # Lưu ý nhỏ: Mức -0.15 tương đương 9 phút — tức là nhân viên được phép đến sớm trước giờ vào ca tối đa 9 phút mà không bị phạt điểm
             weight_start = np.where(raw_diff_start < -0.15, 4.0, 1.0)
             
             # 3. Tăng trọng số giờ ra lên 2.0 để neo chặt theo giờ kết thúc ca (18:00 vs 17:00)
