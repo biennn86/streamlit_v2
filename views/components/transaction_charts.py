@@ -100,6 +100,13 @@ class TransactionCharts:
         )
         fig.update_traces(textposition="outside")
         fig.update_layout(height=450, margin=dict(l=20, r=40, t=50, b=20), title_x=0.5, title_xanchor="center")
+
+        # Thêm config trục x. 02/01/2027
+        # Nới rộng trục X thêm 1% + tắt cắt chữ
+        fig.update_traces(textposition="outside", cliponaxis=False)
+        # Nới rộng trục X thêm 1% so với giá trị lớn nhất để chữ bên ngoài luôn thoáng
+        max_val = df_plot["tong_pallet"].max() if not df_plot.empty else 0
+        fig.update_xaxes(range=[0, max_val * 1.05])
         return fig
 
     @staticmethod
@@ -471,6 +478,8 @@ class TransactionCharts:
 
             # Nhóm Sản lượng & Năng suất
             "trip_id": st.column_config.NumberColumn("Mã Chuyến", format="#%d"),
+            "tong_chuyen_quet": st.column_config.NumberColumn("Tổng Số Chuyến"),
+            "tb_pallet_moi_luot": st.column_config.NumberColumn("TB Pallet / Chuyến"),
             "tong_so_chuyen": st.column_config.NumberColumn("Tổng Số Chuyến"),
             "tong_so_chuyen_xe": st.column_config.NumberColumn("Tổng Chuyến Xe"),
             "tong_chuyen_xe": st.column_config.NumberColumn("Tổng Chuyến Xe"),
@@ -524,6 +533,7 @@ class TransactionCharts:
             "nang_suat_thuc_te_pl_gio": st.column_config.NumberColumn("Năng Suất Thực Tế"),
             "gio_cong_tren_100_pl": st.column_config.NumberColumn("Giờ Công / 100 PL"),
             "tong_phut_loss_15p": st.column_config.NumberColumn("Thời Gian Loss >15p"),
+            "tong_phut_chet_15p": st.column_config.NumberColumn("Tổng Phút Loss >15p"),
             "tong_phut_tre_som": st.column_config.NumberColumn("Tổng Phút Trễ / Sớm"),
             "gio_ot": st.column_config.NumberColumn("Giờ OT"),
             "gio_chuan": st.column_config.NumberColumn("Giờ Chuẩn"),

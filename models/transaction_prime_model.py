@@ -363,10 +363,11 @@ class TransactionModel:
     @staticmethod
     def _to_shift_hour(ts_series: pd.Series) -> np.ndarray:
         """Quy đổi giờ sang trục 6.0 -> 30.0 (sau 0h sáng cộng thêm 24h)."""
+        # Không chính xác nếu ca 3 về muộn và ca 1 vào sớm
         h = ts_series.dt.hour + ts_series.dt.minute / 60.0 + ts_series.dt.second / 3600.0
         return np.where(h < 6.0, h + 24.0, h)
 
-    def _detect_shift_and_discipline(self, df_staff: pd.DataFrame) -> pd.DataFrame:
+    def _detect_shift_and_discipline_old(self, df_staff: pd.DataFrame) -> pd.DataFrame:
         """Tự động nhận diện ca làm việc khớp nhất và tính phút đi trễ / về sớm."""
         start_h = self._to_shift_hour(df_staff["gio_quet_dau"])
         end_h   = self._to_shift_hour(df_staff["gio_quet_cuoi"])
@@ -378,6 +379,48 @@ class TransactionModel:
 
         for name, s_h, e_h in self.SHIFTS_CONFIG:
             score = np.abs(start_h - s_h) * 1.2 + np.abs(end_h - e_h)
+            mask = score < best_score
+            best_score = np.where(mask, score, best_score)
+            best_shift = np.where(mask, name, best_shift)
+            std_start  = np.where(mask, s_h, std_start)
+            std_end    = np.where(mask, e_h, std_end)
+
+        df_staff["ca_lam_viec"]       = best_shift
+        df_staff["phut_vao_viec_tre"] = np.maximum(0, (start_h - std_start) * 60.0).round(1)
+        df_staff["phut_nghi_som"]     = np.maximum(0, (std_end - end_h) * 60.0).round(1)
+        return df_staff
+
+    def _detect_shift_and_discipline(self, df_staff: pd.DataFrame) -> pd.DataFrame:
+        """Tự động nhận diện 9 ca làm việc (gồm cả ca 12h, 16h) và tính đi trễ / về sớm."""
+        # 1. Lấy giờ thực tế trong ngày (0.0 -> 24.0)
+        s_raw = (df_staff["gio_quet_dau"].dt.hour 
+                + df_staff["gio_quet_dau"].dt.minute / 60.0 
+                + df_staff["gio_quet_dau"].dt.second / 3600.0).to_numpy()
+        e_raw = (df_staff["gio_quet_cuoi"].dt.hour 
+                + df_staff["gio_quet_cuoi"].dt.minute / 60.0 
+                + df_staff["gio_quet_cuoi"].dt.second / 3600.0).to_numpy()
+
+        # 2. Quy đổi end_h sang trục liên tục dựa trên mối quan hệ với s_raw:
+        # Nếu giờ ra nhỏ hơn giờ vào (ví dụ vào 22:00, ra 06:03), nghĩa là đã bước sang ngày hôm sau -> cộng 24h
+        start_h = s_raw
+        end_h   = np.where(e_raw < s_raw, e_raw + 24.0, e_raw)
+
+        # Xử lý ngoại lệ hiếm gặp: Nhân viên ca 1 vào rất sớm (vd 05:45) và về cực sớm (vd 05:55 trước 6h)
+        # Lúc này cả s_raw và e_raw đều < 6.0 và s_raw <= e_raw -> giữ nguyên trục 0..24 là chuẩn.
+
+        best_shift = np.full(len(df_staff), "", dtype=object)
+        best_score = np.full(len(df_staff), np.inf)
+        std_start  = np.zeros(len(df_staff))
+        std_end    = np.zeros(len(df_staff))
+
+        for name, s_h, e_h in self.SHIFTS_CONFIG:
+            # Tính độ lệch giờ vào, giờ ra VÀ độ lệch tổng thời lượng ca
+            diff_start = np.abs(start_h - s_h)
+            diff_end   = np.abs(end_h - e_h)
+            
+            # Trọng số: ưu tiên giờ bắt đầu (1.2) + giờ kết thúc (1.0)
+            score = diff_start * 1.2 + diff_end
+
             mask = score < best_score
             best_score = np.where(mask, score, best_score)
             best_shift = np.where(mask, name, best_shift)
