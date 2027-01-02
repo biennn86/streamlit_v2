@@ -31,8 +31,8 @@ class TransactionModel:
         ("Ca 1 (6h-14h)",      6.0, 14.0),
         ("Ca 1.12 (6h-18h)",   6.0, 18.0),
         ("Ca 1.16 (6h-22h)",   6.0, 22.0),
-        ("Ca HC1 (7h-16h30)",  7.0, 16.5),
-        ("Ca HC2 (8h-17h)",    8.0, 17.0),
+        ("Ca Mid (10h-18h)",  10.0, 18.0), # ("Ca HC1 (7h-16h30)",  7.0, 16.5),
+        ("Ca HC (8h-17h)",    8.0, 17.0),
         ("Ca 2 (14h-22h)",    14.0, 22.0),
         ("Ca 2.16 (14h-6h)",  14.0, 30.0),
         ("Ca 2.12 (18h-6h)",  18.0, 30.0),
@@ -390,8 +390,12 @@ class TransactionModel:
         df_staff["phut_nghi_som"]     = np.maximum(0, (std_end - end_h) * 60.0).round(1)
         return df_staff
 
-    def _detect_shift_and_discipline(self, df_staff: pd.DataFrame) -> pd.DataFrame:
+    def _detect_shift_and_discipline_old_2(self, df_staff: pd.DataFrame) -> pd.DataFrame:
         """Tự động nhận diện 9 ca làm việc (gồm cả ca 12h, 16h) và tính đi trễ / về sớm."""
+        """
+            Tính tổng thời lượng làm việc thực tế của nhân viên và neo theo giờ vào ca (start_h),
+            vì toàn bộ các ca đêm đều bắt đầu trước 00:00 (14h, 18h, 22h) và kết thúc lúc 06:00 sáng hôm sau
+        """
         # 1. Lấy giờ thực tế trong ngày (0.0 -> 24.0)
         s_raw = (df_staff["gio_quet_dau"].dt.hour 
                 + df_staff["gio_quet_dau"].dt.minute / 60.0 
@@ -431,6 +435,46 @@ class TransactionModel:
         df_staff["phut_vao_viec_tre"] = np.maximum(0, (start_h - std_start) * 60.0).round(1)
         df_staff["phut_nghi_som"]     = np.maximum(0, (std_end - end_h) * 60.0).round(1)
         return df_staff
+
+    def _detect_shift_and_discipline(self, df_staff: pd.DataFrame) -> pd.DataFrame:
+        """Ưu tiên nhận diện Ca 1.12 khi vào muộn (vd 7:30) dựa trên giờ ra 18h và phạt đi sớm."""
+        s_raw = (df_staff["gio_quet_dau"].dt.hour 
+                + df_staff["gio_quet_dau"].dt.minute / 60.0 
+                + df_staff["gio_quet_dau"].dt.second / 3600.0).to_numpy()
+        e_raw = (df_staff["gio_quet_cuoi"].dt.hour 
+                + df_staff["gio_quet_cuoi"].dt.minute / 60.0 
+                + df_staff["gio_quet_cuoi"].dt.second / 3600.0).to_numpy()
+
+        start_h = s_raw
+        end_h   = np.where(e_raw < s_raw, e_raw + 24.0, e_raw)
+
+        best_shift = np.full(len(df_staff), "", dtype=object)
+        best_score = np.full(len(df_staff), np.inf)
+        std_start  = np.zeros(len(df_staff))
+        std_end    = np.zeros(len(df_staff))
+
+        for name, s_h, e_h in self.SHIFTS_CONFIG:
+            # Chênh lệch có dấu: dương (+) là đi trễ, âm (-) là đi sớm
+            raw_diff_start = start_h - s_h
+            
+            # 1. Phạt nặng hệ số 4.0 nếu đi sớm hơn giờ chuẩn (vd: 7:30 sớm hơn 8:00 của HC2)
+            # 2. Nếu đi trễ (vd: 7:30 trễ hơn 6:00 của Ca 1.12), chỉ tính hệ số 1.0
+            weight_start = np.where(raw_diff_start < -0.15, 4.0, 1.0)
+            
+            # 3. Tăng trọng số giờ ra lên 2.0 để neo chặt theo giờ kết thúc ca (18:00 vs 17:00)
+            score = np.abs(raw_diff_start) * weight_start + np.abs(end_h - e_h) * 2.0
+
+            mask = score < best_score
+            best_score = np.where(mask, score, best_score)
+            best_shift = np.where(mask, name, best_shift)
+            std_start  = np.where(mask, s_h, std_start)
+            std_end    = np.where(mask, e_h, std_end)
+
+        df_staff["ca_lam_viec"]       = best_shift
+        df_staff["phut_vao_viec_tre"] = np.maximum(0, (start_h - std_start) * 60.0).round(1)
+        df_staff["phut_nghi_som"]     = np.maximum(0, (std_end - end_h) * 60.0).round(1)
+        return df_staff
+
 
     def build_full_wms_reports(self, df_final: pd.DataFrame) -> dict[str, pd.DataFrame]:
         """Tính toàn bộ các bảng báo cáo KPI kho từ bảng df_final đã làm sạch."""

@@ -348,7 +348,7 @@ class TransactionView(BaseStreamlitView):
                     st.dataframe(df_eff, column_config=col_cfg, hide_index=True, height=400, use_container_width=True)
 
             with tab9:
-                st.subheader("📋 Danh mục Nhân sự Nhà Kho") #(Lưu trữ Parquet)
+                st.subheader("📋 Danh mục Nhân sự Warehouse") #(Lưu trữ Parquet)
                 st.caption("Tìm theo mã NV để sửa nhanh, tích chọn cột **Xóa?** để loại bỏ nhân viên nghỉ việc, sau đó bấm nút **Lưu** bên dưới.")
 
                 df_saved_staff, df_unmapped_users = self.transaction_controller.get_warehouse_staff_data()
@@ -426,7 +426,7 @@ class TransactionView(BaseStreamlitView):
                 # Khu vực 2: Gợi ý các User mới phát hiện trong file CSV vừa upload (hỗ trợ tìm kiếm hàng loạt)
                 if not df_unmapped_users.empty:
                     st.divider()
-                    st.markdown(f"#### 🆕 Phát hiện **{len(df_unmapped_users)}** mã nhân viên trong file CSV chưa có trong danh mục Kho")
+                    st.markdown(f"#### 🆕 Phát hiện **{len(df_unmapped_users)}** mã nhân viên trong file CSV chưa có trong danh mục nhân sự Warehouse")
                     st.caption("Nhập tên hoặc dán danh sách nhiều mã NV (cách nhau bởi dấu phẩy hoặc khoảng trắng) để lọc và thêm hàng loạt:")
 
                     if "chk_select_all_unmapped" not in st.session_state:
